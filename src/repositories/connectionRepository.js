@@ -89,6 +89,7 @@ const findSentByUser = async (userId, roleId) => {
     return await sequelize.query(
         `SELECT
             uc.id AS connection_id,
+            dr.id AS deal_room_id,
             uc.status AS connection_status,
             uc.product_service_details,
             uc.match_reason,
@@ -112,18 +113,20 @@ const findSentByUser = async (userId, roleId) => {
             rec_crm.role_code AS recipient_role_code,
             rec_crm.role_name AS recipient_role_name,
             rec_c.id AS recipient_company_id,
-            rec_c.company_name AS recipient_company_name
+            rec_c.company_name AS recipient_company_name,
+            rec_c.is_kyc_verified AS recipient_is_kyc_verified
 
         FROM user_connection uc
 
         JOIN "user" rec_u   ON rec_u.id   = uc.recipient_user_id
         JOIN company_role_master rec_crm ON rec_crm.id = uc.recipient_role_id
         JOIN company rec_c   ON rec_c.id   = uc.recipient_company_id
+        LEFT JOIN deal_room dr ON dr.connection_id = uc.id AND dr.is_deleted IS NOT TRUE
 
         WHERE uc.is_deleted IS NOT TRUE
         AND uc.requester_user_id = :userId
         AND uc.requester_role_id = :roleId
-        AND uc.status in ('${CONNECTION_STATUS.PENDING}', '${CONNECTION_STATUS.VIEWED}', '${CONNECTION_STATUS.DEFERRED}', '${CONNECTION_STATUS.WITHDRAWN}', '${CONNECTION_STATUS.DECLINED}')
+        AND uc.status in ('${CONNECTION_STATUS.PENDING}', '${CONNECTION_STATUS.VIEWED}', '${CONNECTION_STATUS.DEFERRED}', '${CONNECTION_STATUS.ACCEPTED}', '${CONNECTION_STATUS.WITHDRAWN}', '${CONNECTION_STATUS.DECLINED}')
 
         ORDER BY uc.created_at desc`,
         {
@@ -137,6 +140,7 @@ const findReceivedByUser = async (userId, roleId) => {
     return await sequelize.query(
         `SELECT
             uc.id AS connection_id,
+            dr.id AS deal_room_id,
             uc.status AS connection_status,
             uc.product_service_details,
             uc.match_reason,
@@ -158,6 +162,7 @@ const findReceivedByUser = async (userId, roleId) => {
             req_crm.role_name AS requester_role_name,
             req_c.id AS requester_company_id,
             req_c.company_name AS requester_company_name,
+            req_c.is_kyc_verified AS requester_is_kyc_verified,
 
             uc.recipient_user_id,
             uc.recipient_role_id,
@@ -168,11 +173,12 @@ const findReceivedByUser = async (userId, roleId) => {
         JOIN "user" req_u   ON req_u.id   = uc.requester_user_id
         JOIN company_role_master req_crm ON req_crm.id = uc.requester_role_id
         JOIN company req_c   ON req_c.id   = uc.requester_company_id
+        LEFT JOIN deal_room dr ON dr.connection_id = uc.id AND dr.is_deleted IS NOT TRUE
 
         WHERE uc.is_deleted IS NOT TRUE
           AND uc.recipient_user_id = :userId
           AND uc.recipient_role_id = :roleId
-          AND uc.status in ('${CONNECTION_STATUS.PENDING}', '${CONNECTION_STATUS.VIEWED}', '${CONNECTION_STATUS.DEFERRED}', '${CONNECTION_STATUS.DECLINED}')
+          AND uc.status in ('${CONNECTION_STATUS.PENDING}', '${CONNECTION_STATUS.VIEWED}', '${CONNECTION_STATUS.DEFERRED}', '${CONNECTION_STATUS.ACCEPTED}', '${CONNECTION_STATUS.DECLINED}')
 
         ORDER BY uc.created_at DESC`,
         {
