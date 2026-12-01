@@ -7,6 +7,7 @@ const { sendEmail } = require("./email.service.js");
 const ServiceResponse = require("../utils/ServiceResponse.js");
 const { errorLogger } = require("../configs/logger.js");
 const { CHANNEL_TYPE } = require("../utils/constant.js")
+const emailTemplateRepository = require("../repositories/emailTemplateRepository.js");
 const adminConfigService = require("./adminConfigService.js");
 
 const sendOtpToPhone = async (phone, otp) => {
@@ -24,22 +25,16 @@ const sendOtpToPhone = async (phone, otp) => {
     }
 };
 
-const OTP_EMAIL_SUBJECT = 'Bridge OTP Verification';
-
-const buildOtpEmailHtml = (otp) => `<p>Your OTP is <strong>${otp}</strong></p>`;
-const buildOtpEmailText = (otp) => `Your OTP is ${otp}`;
-
-const sendOtpToEmail = async (email, otp) => {
+const sendOtpToEmail = async (email, otp, templateKey) => {
     try {
-        // Message content is decided here; email.service only delivers it
-        // (provider comes from EMAIL_PROVIDER env, default SES).
-        const fromEmail = process.env.SES_FROM_EMAIL;
+        // Fetch the template, put the OTP in it, then hand it to email.service to deliver
+        const template = await emailTemplateRepository.findActiveByKey(templateKey);
         await sendEmail({
-            from: fromEmail,
+            from: process.env.SES_FROM_EMAIL,
             to: email,
-            subject: OTP_EMAIL_SUBJECT,
-            html: buildOtpEmailHtml(otp),
-            text: buildOtpEmailText(otp),
+            subject: template.subject,
+            html: template.html_body.replaceAll('{{otp}}', otp),
+            text: template.text_body.replaceAll('{{otp}}', otp)
         });
         return ServiceResponse.success({ message: OTP_MESSAGES.OTP_SEND_SUCCESS });
     } catch (err) {
@@ -51,7 +46,7 @@ const sendOtpToEmail = async (email, otp) => {
     }
 };
 
-const sendOTP = async (channelType, channelId, purpose) => {
+const sendOTP = async (channelType, channelId, purpose, emailTemplateKey) => {
     try {
         // 1. Check block
         const blocked = await redis.get(`otp_block:${channelId}`);
@@ -99,7 +94,7 @@ const sendOTP = async (channelType, channelId, purpose) => {
         } else {
             // Best-effort: an error response from sendOtpToEmail (already logged there)
             // is deliberately not propagated, so the API does not fail.
-            await sendOtpToEmail(channelId, otp);
+            await sendOtpToEmail(channelId, otp, emailTemplateKey);
         }
 
         // 8. Increment OTP resent count

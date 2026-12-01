@@ -102,7 +102,7 @@ describe('authController.verifyMfaOtp — pending channel OTPs', () => {
         expect(otpService.sendOTP).toHaveBeenCalledWith(
             CHANNEL_TYPE.EMAIL,
             'founder@example.com',
-            OTP_PURPOSE.REGISTRATION
+            OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP'
         );
         expect(otpService.sendOTP).toHaveBeenCalledWith(
             CHANNEL_TYPE.PHONE,
@@ -156,7 +156,7 @@ describe('authController.verifyMfaOtp — pending channel OTPs', () => {
         expect(otpService.sendOTP).toHaveBeenCalledWith(
             CHANNEL_TYPE.EMAIL,
             'founder@example.com',
-            OTP_PURPOSE.REGISTRATION
+            OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP'
         );
 
         const body = res.json.mock.calls[0][0];
