@@ -3,10 +3,11 @@ const redis = require("../configs/redis.js");
 const { OTP_MESSAGES } = require("../utils/constant.js");
 const { generateOTP } = require("../utils/Helper.js");
 const { smsClient } = require("../configs/twilio.js");
-const { sgMailClient } = require("../configs/twilio.js");
+const { sendEmail } = require("./email.service.js");
 const ServiceResponse = require("../utils/ServiceResponse.js");
 const { errorLogger } = require("../configs/logger.js");
 const { CHANNEL_TYPE } = require("../utils/constant.js")
+const emailTemplateRepository = require("../repositories/emailTemplateRepository.js");
 const adminConfigService = require("./adminConfigService.js");
 
 const sendOtpToPhone = async (phone, otp) => {
@@ -24,26 +25,28 @@ const sendOtpToPhone = async (phone, otp) => {
     }
 };
 
-const sendOtpToEmail = async (email, otp) => {
+const sendOtpToEmail = async (email, otp, templateKey) => {
     try {
-        const msg = {
+        // Fetch the template, put the OTP in it, then hand it to email.service to deliver
+        const template = await emailTemplateRepository.findActiveByKey(templateKey);
+        await sendEmail({
+            from: process.env.SES_FROM_EMAIL,
             to: email,
-            from: {
-                name: "Bridge Support",
-                email: process.env.SENDGRID_EMAIL_FROM
-            },
-            subject: "Bridge OTP Verification",
-            html: `<p>Your OTP is <strong>${otp}</strong></p>`,
-        };
-        await sgMailClient.send(msg);
+            subject: template.subject,
+            html: template.html_body.replaceAll('{{otp}}', otp),
+            text: template.text_body.replaceAll('{{otp}}', otp)
+        });
+        return ServiceResponse.success({ message: OTP_MESSAGES.OTP_SEND_SUCCESS });
     } catch (err) {
+        // Delivery failure must not fail the API: the OTP is already stored in Redis
+        // and is also returned in the response, so the user can still verify.
         errorLogger.error(`Error sending OTP to email ${email}:`, err);
         console.error(`Error sending OTP to email ${email}:`, err);
-        throw new Error("Failed to send OTP");
+        return ServiceResponse.error({ message: 'Failed to send OTP', statusCode: 502 });
     }
 };
 
-const sendOTP = async (channelType, channelId, purpose) => {
+const sendOTP = async (channelType, channelId, purpose, emailTemplateKey) => {
     try {
         // 1. Check block
         const blocked = await redis.get(`otp_block:${channelId}`);
@@ -89,7 +92,9 @@ const sendOTP = async (channelType, channelId, purpose) => {
             // TODO:- Remove hardcoded phone number and use channelId instead after testing
             // await sendOtpToPhone("+91" + channelId, otp);
         } else {
-            // await sendOtpToEmail(channelId, otp);
+            // Best-effort: an error response from sendOtpToEmail (already logged there)
+            // is deliberately not propagated, so the API does not fail.
+            await sendOtpToEmail(channelId, otp, emailTemplateKey);
         }
 
         // 8. Increment OTP resent count

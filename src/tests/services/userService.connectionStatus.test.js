@@ -18,6 +18,14 @@ jest.mock('../../repositories/connectionRepository', () => ({
     findExistingConnection: jest.fn()
 }));
 
+jest.mock('../../repositories/dealRoomRepository', () => ({
+    findByConnectionId: jest.fn()
+}));
+
+jest.mock('../../repositories/kycInfoRepository', () => ({
+    findAllKycRecords: jest.fn()
+}));
+
 jest.mock('../../services/gstVerificationService', () => ({
     verifyGst: jest.fn()
 }));
@@ -45,6 +53,7 @@ jest.mock('../../configs/redis', () => ({
 const userRepository = require('../../repositories/userRepository');
 const companyRepository = require('../../repositories/companyRepository');
 const connectionRepository = require('../../repositories/connectionRepository');
+const kycInfoRepository = require('../../repositories/kycInfoRepository');
 const userService = require('../../services/userService');
 const { USER_ROLES_CODE, CONNECTION_STATUS } = require('../../utils/constant');
 
@@ -129,6 +138,49 @@ describe('userService.getViewedUserProfile', () => {
 
         expect(result.success).toBe(true);
         expect(result.data.connection_status).toBe(CONNECTION_STATUS.PENDING);
+    });
+
+    test('lists each number and document without exposing values or trusting a failed check', async () => {
+        companyRepository.getCompanyById.mockResolvedValue({
+            id: 'company-1',
+            is_kyc_verified: false,
+            is_mobile_number_verified: true,
+            is_email_verified: false,
+            gst_number: 'encrypted-gst',
+            is_gst_verified: true,
+            gst_verification_status: 'failed',
+            cin_number: 'encrypted-cin',
+            is_cin_verified: true,
+            mca_verification_status: 'passed'
+        });
+        kycInfoRepository.findAllKycRecords.mockResolvedValue([
+            { document_type: 'PAN', document_number: 'encrypted-pan', front_s3_key: 'kyc/pan', status: 'Approved' },
+            { document_type: 'AADHAAR', document_number: 'encrypted-aadhaar', front_s3_key: 'kyc/aadhaar', status: 'Rejected' }
+        ]);
+
+        const result = await userService.getViewedUserProfile({
+            companyId: 'company-1',
+            userId: 'target-1',
+            roleId: 2,
+            viewerUserId: 'viewer-1',
+            viewerRoleId: 3
+        });
+
+        expect(result.data.verification).toEqual({
+            is_kyc_verified: false,
+            numbers: [
+                { label: 'Mobile number', verified: true },
+                { label: 'Email address', verified: false },
+                { label: 'GSTIN', verified: false },
+                { label: 'CIN', verified: true },
+                { label: 'PAN number', verified: true },
+                { label: 'Aadhaar number', verified: false }
+            ],
+            documents: [
+                { label: 'Aadhaar card', verified: false },
+                { label: 'PAN card', verified: true }
+            ]
+        });
     });
 });
 

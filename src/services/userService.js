@@ -3,11 +3,13 @@ const { sequelize } = require('../models');
 const userRepository = require('../repositories/userRepository');
 const companyRepository = require('../repositories/companyRepository');
 const connectionRepository = require('../repositories/connectionRepository');
+const dealRoomRepository = require('../repositories/dealRoomRepository');
+const kycInfoRepository = require('../repositories/kycInfoRepository');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
 const gstVerificationService = require('./gstVerificationService');
 const cinVerificationService = require('./cinVerificationService');
-const { USER_MESSAGES, KYC_MESSAGES, GST_MESSAGES, CIN_MESSAGES, DRAFT_MESSAGES } = require('../utils/constant');
+const { USER_MESSAGES, KYC_MESSAGES, GST_MESSAGES, CIN_MESSAGES, DRAFT_MESSAGES, CONNECTION_STATUS, KYC_STATUS, KYC_DOC_TYPES, KYC_DOC_SPECS, VERIFICATION_STATUS } = require('../utils/constant');
 const { decrypt } = require('../utils/encryption');
 const { getConnectableRoles } = require('../matching/eligibilityService');
 const emailBlockService = require('./emailBlockService');
@@ -274,9 +276,50 @@ const getUserProfile = async ({ companyId, userId, roleId }) => {
 };
 
 /**
+ * Which of a company's numbers and uploaded documents are verified, as another member may
+ * see it: names and yes/no only, never a number, file key or rejection detail.
+ */
+const buildVerificationSummary = (company, kycRecords) => {
+    const kycApproved = company?.is_kyc_verified === true;
+
+    // `is_gst_verified` / `is_cin_verified` are also true when the automated check did not
+    // pass, so they only count once an admin has approved the company.
+    const identifierVerified = (flag, checkStatus) => checkStatus === VERIFICATION_STATUS.PASSED
+        || (kycApproved && flag === true && checkStatus !== VERIFICATION_STATUS.FAILED);
+
+    const records = new Map((kycRecords || []).map((record) => [record.document_type, record]));
+    const approved = (record) => String(record.status).toLowerCase() === KYC_STATUS.APPROVED.toLowerCase();
+
+    const numbers = [
+        { label: 'Mobile number', verified: company?.is_mobile_number_verified === true },
+        { label: 'Email address', verified: company?.is_email_verified === true }
+    ];
+    if (company?.gst_number) {
+        numbers.push({ label: 'GSTIN', verified: identifierVerified(company.is_gst_verified, company.gst_verification_status) });
+    }
+    if (company?.cin_number) {
+        numbers.push({ label: 'CIN', verified: identifierVerified(company.is_cin_verified, company.mca_verification_status) });
+    }
+    for (const type of ['PAN', 'AADHAAR']) {
+        const record = records.get(type);
+        if (record?.document_number) {
+            numbers.push({ label: KYC_DOC_SPECS[type].numberLabel, verified: approved(record) });
+        }
+    }
+
+    const documents = KYC_DOC_TYPES
+        .map((type) => records.get(type))
+        .filter((record) => record?.front_s3_key)
+        .map((record) => ({ label: KYC_DOC_SPECS[record.document_type].label, verified: approved(record) }));
+
+    return { is_kyc_verified: kycApproved, numbers, documents };
+};
+
+/**
  * Other-user profile (navbar search / role-details): same fields as getUserProfile,
- * plus the live blocking connection status between the viewer and this role pair.
- * `connection_status` is null when no Pending/Viewed/Accepted/Deferred row exists.
+ * plus the company's verification checks and the live blocking connection between the
+ * viewer and this role pair. `connection_status` / `connection` are null when no
+ * Pending/Viewed/Accepted/Deferred row exists.
  */
 const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, viewerRoleId }) => {
     const profile = await getUserProfile({ companyId, userId, roleId });
@@ -285,6 +328,7 @@ const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, v
     }
 
     let connectionStatus = null;
+    let connection = null;
     try {
         if (viewerUserId && viewerRoleId) {
             const existing = await connectionRepository.findExistingConnection(
@@ -294,7 +338,29 @@ const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, v
                 roleId
             );
             connectionStatus = existing?.status ?? null;
+            if (existing) {
+                const dealRoom = existing.status === CONNECTION_STATUS.ACCEPTED
+                    ? await dealRoomRepository.findByConnectionId(existing.id)
+                    : null;
+                connection = {
+                    is_requester: existing.requester_user_id === viewerUserId,
+                    match_percentage: existing.match_percentage ?? null,
+                    match_reason: existing.match_reason ?? null,
+                    deal_room_id: dealRoom?.id ?? null
+                };
+            }
         }
+    } catch (error) {
+        errorLogger.error(error);
+    }
+
+    let verification = null;
+    try {
+        const [company, kycRecords] = await Promise.all([
+            companyRepository.getCompanyById(companyId),
+            kycInfoRepository.findAllKycRecords({ userId, companyId, roleId })
+        ]);
+        verification = buildVerificationSummary(company, kycRecords);
     } catch (error) {
         errorLogger.error(error);
     }
@@ -303,7 +369,9 @@ const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, v
         message: profile.message,
         data: {
             fields: profile.data,
-            connection_status: connectionStatus
+            connection_status: connectionStatus,
+            connection,
+            verification
         },
         statusCode: profile.statusCode
     });
