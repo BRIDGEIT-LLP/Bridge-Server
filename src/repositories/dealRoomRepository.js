@@ -16,6 +16,12 @@ const findById = async (dealRoomId) => {
 
 // Deal room with both participants' role rows eager-loaded — used by the offer and
 // term-sheet services to validate the Investor/Startup or B2B/B2B role pair.
+const findByConnectionId = async (connectionId) => {
+    return await DealRoom.findOne({
+        where: { connection_id: connectionId, is_deleted: false }
+    });
+};
+
 const findByIdWithRoles = async (dealRoomId) => {
     return await DealRoom.findOne({
         where: { id: dealRoomId, is_deleted: false },
@@ -118,4 +124,4 @@ const findAllByUserId = async (userId, roleId, { archived = false } = {}) => {
     );
 };
 
-module.exports = { create, findById, findByIdWithRoles, closeById, updateStage, findAllByUserId };
+module.exports = { create, findById, findByConnectionId, findByIdWithRoles, closeById, updateStage, findAllByUserId };
