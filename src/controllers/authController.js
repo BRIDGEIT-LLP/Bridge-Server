@@ -9,7 +9,7 @@ const gstVerificationService = require('../services/gstVerificationService');
 const cinVerificationService = require('../services/cinVerificationService');
 const userRepository = require('../repositories/userRepository');
 const companyRepository = require('../repositories/companyRepository');
-const { OTP_MESSAGES, OTP_PURPOSE, AUTH_MESSAGES, CHANNEL_TYPE, REGISTRATION_MESSAGES, USER_MESSAGES, LOGIN_MESSAGES, REDIRECT_ROUTES, TOKEN_TYPES, USER_TYPES, KYC_STATUS, ROLE_SWITCH_MESSAGES, GST_MESSAGES, CIN_MESSAGES, EMAIL_BLOCK_MESSAGES, BLOCK_REASONS, DRAFT_STEP_ROUTES } = require('../utils/constant');
+const { OTP_MESSAGES, OTP_PURPOSE, AUTH_MESSAGES, CHANNEL_TYPE, REGISTRATION_MESSAGES, USER_MESSAGES, LOGIN_MESSAGES, REDIRECT_ROUTES, TOKEN_TYPES, USER_TYPES, KYC_STATUS, ROLE_SWITCH_MESSAGES, GST_MESSAGES, CIN_MESSAGES, EMAIL_BLOCK_MESSAGES, BLOCK_REASONS, DRAFT_STEP_ROUTES, EMAIL_TEMPLATE_KEYS } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 const { maskPhone, maskEmail } = require('../utils/Helper');
 const { COOKIE_NAMES, cookieOptions, clearCookieOptions } = require('../utils/token');
@@ -123,7 +123,7 @@ const companyRegistration = async (req, res, next) => {
         }
 
         // TODO: handle service response
-        const emailOtpRes = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION);
+        const emailOtpRes = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP);
         if (!emailOtpRes.success) {
             return HttpResponse.error(res, {
                 message: emailOtpRes.message || OTP_MESSAGES.OTP_SEND_FAILED,
@@ -320,7 +320,7 @@ const resendOtp = async (req, res, next) => {
 
         let result;
         if (channel === 'EMAIL') {
-            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION);
+            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP);
         } else {
             result = await otpService.sendOTP(CHANNEL_TYPE.PHONE, phoneNumber, OTP_PURPOSE.REGISTRATION);
         }
@@ -394,7 +394,7 @@ const updateContact = async (req, res, next) => {
         res.cookie(COOKIE_NAMES.MFA_TOKEN, mfaTokenRes.data.accessToken, cookieOptions(env.JWT.MFA_EXPIRY));
 
         const otpRes = channel === CHANNEL_TYPE.EMAIL
-            ? await otpService.sendOTP(CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION)
+            ? await otpService.sendOTP(CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP)
             : await otpService.sendOTP(CHANNEL_TYPE.PHONE, company.mobile_number, OTP_PURPOSE.REGISTRATION);
         if (!otpRes.success) {
             return HttpResponse.error(res, { message: otpRes.message, statusCode: otpRes.statusCode || 400 });
@@ -619,7 +619,8 @@ const loginWithOtp = async (req, res, next) => {
         const otpRes = await otpService.sendOTP(
             channel,
             isEmail ? company.company_email : company.mobile_number,
-            OTP_PURPOSE.LOGIN_MFA
+            OTP_PURPOSE.LOGIN_MFA,
+            EMAIL_TEMPLATE_KEYS.LOGIN_EMAIL_OTP
         );
         if (!otpRes.success) {
             return HttpResponse.error(res, { message: otpRes.message, statusCode: otpRes.statusCode || 400 });
@@ -658,7 +659,7 @@ const triggerOtp =async (req, res, next) => {
 
         let result;
         if (channel === CHANNEL_TYPE.EMAIL) {
-            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.LOGIN_MFA);
+            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.LOGIN_MFA, EMAIL_TEMPLATE_KEYS.LOGIN_EMAIL_OTP);
         } else {
             result = await otpService.sendOTP(CHANNEL_TYPE.PHONE, mobileNumber, OTP_PURPOSE.LOGIN_MFA);
         }
@@ -687,7 +688,7 @@ const sendPendingRegistrationOtps = async (company) => {
     let phoneOtpMessage;
 
     if (!isEmailVerified && company.company_email) {
-        const result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION);
+        const result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP);
         if (result.success) {
             emailOtpMessage = result.message;
         } else {
@@ -817,7 +818,7 @@ const resendMfaOtp = async (req, res, next) => {
 
         let result;
         if (channel === 'EMAIL') {
-            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.LOGIN_MFA);
+            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.LOGIN_MFA, EMAIL_TEMPLATE_KEYS.LOGIN_EMAIL_OTP);
         } else {
             result = await otpService.sendOTP(CHANNEL_TYPE.PHONE, mobileNumber, OTP_PURPOSE.LOGIN_MFA);
         }
@@ -867,7 +868,7 @@ const resetPasswordTriggerOtp = async (req, res, next) => {
             return;
         }
 
-        const result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.RESET_PASSWORD);
+        const result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.RESET_PASSWORD, EMAIL_TEMPLATE_KEYS.FORGET_PASSWORD_EMAIL_OTP);
         if (!result.success) {
             return HttpResponse.error(res, {
                 message: result.message,

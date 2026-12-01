@@ -5,7 +5,8 @@ const {
     ADMIN_MESSAGES, OTP_MESSAGES, OTP_PURPOSE, CHANNEL_TYPE, REDIRECT_ROUTES, KYC_MESSAGES,
     USER_LIMIT_CONFIG_MESSAGES, TOKEN_TYPES, USER_TYPES, SESSION_MESSAGES,
     USER_SUSPENSION_MESSAGES, ROLE_SWITCH_MESSAGES, USER_MESSAGES, ADMIN_PROFILE_MESSAGES,
-    ADMIN_USER_DETAIL_MESSAGES, VERIFICATION_QUEUE_MESSAGES
+    ADMIN_USER_DETAIL_MESSAGES, VERIFICATION_QUEUE_MESSAGES,
+    EMAIL_TEMPLATE_KEYS
 } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 const { isValidUUID } = require('../utils/Helper');
@@ -92,7 +93,7 @@ const triggerOtp = async (req, res, next) => {
 
         let result;
         if (channel === CHANNEL_TYPE.EMAIL) {
-            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.ADMIN_MFA);
+            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.ADMIN_MFA, EMAIL_TEMPLATE_KEYS.ADMIN_LOGIN_OTP);
         } else {
             result = await otpService.sendOTP(CHANNEL_TYPE.PHONE, mobileNumber, OTP_PURPOSE.ADMIN_MFA);
         }
@@ -193,7 +194,7 @@ const resendMfaOtp = async (req, res, next) => {
 
         let result;
         if (channel === 'EMAIL') {
-            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.ADMIN_MFA);
+            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.ADMIN_MFA, EMAIL_TEMPLATE_KEYS.ADMIN_LOGIN_OTP);
         } else {
             result = await otpService.sendOTP(CHANNEL_TYPE.PHONE, mobileNumber, OTP_PURPOSE.ADMIN_MFA);
         }

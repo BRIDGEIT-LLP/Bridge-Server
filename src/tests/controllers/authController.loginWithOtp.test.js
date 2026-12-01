@@ -81,7 +81,7 @@ describe('authController.loginWithOtp', () => {
         expect(authService.getCompanyByMobile).toHaveBeenCalledWith('9876543210');
         expect(authService.getCompanyByEmail).not.toHaveBeenCalled();
         expect(res.cookie).toHaveBeenCalledWith('mfa_token', 'mfa', expect.any(Object));
-        expect(otpService.sendOTP).toHaveBeenCalledWith(CHANNEL_TYPE.PHONE, '9876543210', OTP_PURPOSE.LOGIN_MFA);
+        expect(otpService.sendOTP).toHaveBeenCalledWith(CHANNEL_TYPE.PHONE, '9876543210', OTP_PURPOSE.LOGIN_MFA, 'LOGIN_EMAIL_OTP');
         expect(res.status).toHaveBeenCalledWith(200);
         // The otp service's message (which carries the code in dev) is passed through for the toast.
         expect(res.json.mock.calls[0][0].message).toBe('sent');
@@ -94,7 +94,7 @@ describe('authController.loginWithOtp', () => {
         await authController.loginWithOtp({ body: { identifier: 'founder@acme.io' } }, res);
 
         expect(authService.getCompanyByEmail).toHaveBeenCalledWith('founder@acme.io');
-        expect(otpService.sendOTP).toHaveBeenCalledWith(CHANNEL_TYPE.EMAIL, 'founder@acme.io', OTP_PURPOSE.LOGIN_MFA);
+        expect(otpService.sendOTP).toHaveBeenCalledWith(CHANNEL_TYPE.EMAIL, 'founder@acme.io', OTP_PURPOSE.LOGIN_MFA, 'LOGIN_EMAIL_OTP');
         expect(res.status).toHaveBeenCalledWith(200);
     });
 

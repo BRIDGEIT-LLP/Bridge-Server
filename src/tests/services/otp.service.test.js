@@ -30,6 +30,12 @@ jest.mock('../../services/email.service', () => ({
     sendEmail: jest.fn().mockResolvedValue('mock-message-id')
 }));
 
+jest.mock('../../repositories/emailTemplateRepository', () => ({
+    findActiveByKey: jest.fn().mockResolvedValue({
+        subject: 'Subject', html_body: '<b>{{otp}}</b>', text_body: 'OTP {{otp}}'
+    })
+}));
+
 jest.mock('../../configs/logger', () => ({
     errorLogger: { error: jest.fn() }
 }));
@@ -46,6 +52,8 @@ const adminConfigService = require('../../services/adminConfigService');
 const { generateOTP } = require('../../utils/Helper');
 const { CHANNEL_TYPE, OTP_PURPOSE, OTP_MESSAGES } = require('../../utils/constant');
 const otpService = require('../../services/otp.service');
+const { sendEmail } = require('../../services/email.service');
+const { findActiveByKey } = require('../../repositories/emailTemplateRepository');
 
 const EMAIL = 'founder@example.com';
 
@@ -64,6 +72,15 @@ describe('otp.service purpose-scoped keys', () => {
         jest.clearAllMocks();
         adminConfigService.getOtpConfigValue.mockImplementation(async (key) => CONFIG[key]);
         generateOTP.mockReset();
+    });
+
+    test('puts the OTP into the stored template before sending', async () => {
+        generateOTP.mockReturnValueOnce('1111');
+        await otpService.sendOTP(CHANNEL_TYPE.EMAIL, EMAIL, OTP_PURPOSE.LOGIN_MFA, 'LOGIN_EMAIL_OTP');
+        expect(findActiveByKey).toHaveBeenCalledWith('LOGIN_EMAIL_OTP');
+        expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({
+            to: EMAIL, subject: 'Subject', html: '<b>1111</b>', text: 'OTP 1111'
+        }));
     });
 
     test('login MFA send succeeds within the registration cooldown window', async () => {
