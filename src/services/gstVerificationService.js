@@ -1,4 +1,5 @@
 'use strict';
+const axios = require('axios');
 const jwt = require('jsonwebtoken');
 const redis = require('../configs/redis.js');
 const { sandboxGstClient } = require('../configs/sandbox.js');
@@ -136,6 +137,56 @@ const verifyGst = async (gstin, { allowRetry = true } = {}) => {
     }
 };
 
+/**
+ * Verifies a GSTIN via Surepass (POST /api/v1/corporate/gstin, Bearer token auth).
+ * Never throws — always resolves to a ServiceResponse. TEMPORARY: any failure
+ * (HTTP error, timeout, success:false) falls back to the hardcoded success
+ * response with `realOutcome` 'unknown'/'rejected'. Remove before production.
+ */
+const verifyGstSurepass = async (gstin) => {
+    const gstApiEndpoint = '/api/v1/corporate/gstin';
+    const surepassBaseUrl = process.env.SUREPASS_BASE_URL;
+    const surepassApiBearerToken = process.env.SUREPASS_API_TOKEN;
+
+    try {
+        const response = await axios.post(
+            `${surepassBaseUrl}${gstApiEndpoint}`,
+            { id_number: gstin },
+            {
+                headers: {
+                    Authorization: `Bearer ${surepassApiBearerToken}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: 15000
+            }
+        );
+
+        const body = response.data;
+        if (!body?.success) {
+            // DEV/TEST ONLY: still return success so development isn't blocked.
+            errorLogger.error(`Surepass rejected GSTIN ${gstin}, falling back to hardcoded response: ${body?.message}`);
+            return buildHardcodedGstResult('rejected');
+        }
+
+        return ServiceResponse.success({
+            message: GST_MESSAGES.VERIFY_SUCCESS,
+            data: {
+                verified: true,
+                gstin,
+                // Full raw `data` object from Surepass; map specific fields once the response shape is confirmed.
+                verificationDetails: body.data
+            }
+        });
+    } catch (error) {
+        // TODO: remove hardcoded response
+        const httpStatus = error.response?.status;
+        // DEV/TEST ONLY: still return success so development isn't blocked.
+        errorLogger.error(`Surepass GST verification failed for ${gstin} (status ${httpStatus}), falling back to hardcoded response: ${error.message}`);
+        return buildHardcodedGstResult('unknown');
+    }
+};
+
 module.exports = {
-    verifyGst
+    verifyGst,
+    verifyGstSurepass
 };
