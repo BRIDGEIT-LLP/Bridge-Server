@@ -180,7 +180,7 @@ const companyRegistration = async (req, res, next) => {
 const verifyGst = async (req, res) => {
     try {
         const { gstin } = req.body;
-        const gstVerifyRes = await gstVerificationService.verifyGst(gstin);
+        const gstVerifyRes = await gstVerificationService.verifyGstSurepass(gstin);
         if (!gstVerifyRes.success) {
             return HttpResponse.error(res, {
                 message: gstVerifyRes.message || GST_MESSAGES.VERIFY_FAILED,
