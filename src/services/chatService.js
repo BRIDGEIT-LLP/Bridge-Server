@@ -6,6 +6,7 @@ const chatRepository = require('../repositories/chatRepository');
 const mediaRepository = require('../repositories/mediaRepository');
 const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
+const subscriptionService = require('./subscriptionService');
 const { uploadToBucket, getFileBuffer } = require('./s3.service');
 const { CHAT_MEDIA_RULES } = require('../configs/scan');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -17,6 +18,9 @@ const resolveRecipient = (dealRoom, senderUserId) => {
     }
     return { recipientUserId: dealRoom.requester_user_id, recipientRoleId: dealRoom.requester_role_id };
 };
+
+const resolveSenderCompanyId = (dealRoom, senderUserId) =>
+    dealRoom.requester_user_id === senderUserId ? dealRoom.requester_company_id : dealRoom.recipient_company_id;
 
 const authorize = async (dealRoomId, userId, { requireActive = false } = {}) => {
     const dealRoom = await dealRoomRepository.findById(dealRoomId);
@@ -40,6 +44,14 @@ const sendMessage = async ({ dealRoomId, senderUserId, senderRoleId, message }) 
         const { dealRoom, error } = await authorize(dealRoomId, senderUserId, { requireActive: true });
         if (error) {
             return error;
+        }
+
+        // Grace/suspended membership lock (FRD §3.4/§3.9) — read access stays,
+        // but new deal-room messages are blocked until renewal.
+        const senderCompanyId = resolveSenderCompanyId(dealRoom, senderUserId);
+        const writeRestriction = await subscriptionService.checkWriteRestriction({ userId: senderUserId, companyId: senderCompanyId });
+        if (writeRestriction.restricted) {
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
         }
 
         const { recipientUserId, recipientRoleId } = resolveRecipient(dealRoom, senderUserId);

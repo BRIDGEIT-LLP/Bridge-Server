@@ -1,5 +1,6 @@
 'use strict';
 
+const { Op } = require('sequelize');
 const { UserSubscription, SubscriptionPlan } = require('../models');
 
 /**
@@ -32,8 +33,11 @@ const getActiveSubscription = async (userId, companyId) => {
 };
 
 /**
- * Marks any existing active subscriptions for a user+company as 'cancelled'
- * before activating a new one. Runs inside the caller's transaction.
+ * Marks any existing active-OR-grace subscriptions for a user+company as
+ * 'cancelled' before activating a new one. Includes 'grace' so a renewal
+ * that succeeds while the old cycle is already in its grace period still
+ * correctly closes that old row out, instead of leaving two rows active.
+ * Runs inside the caller's transaction.
  */
 const cancelActiveSubscriptions = async (userId, companyId, cancelledById, { transaction } = {}) => {
     const [updatedCount] = await UserSubscription.update(
@@ -46,7 +50,7 @@ const cancelActiveSubscriptions = async (userId, companyId, cancelledById, { tra
             where: {
                 user_id: userId,
                 company_id: companyId,
-                status: 'active',
+                status: { [Op.in]: ['active', 'grace'] },
                 is_deleted: false
             },
             transaction
@@ -55,4 +59,175 @@ const cancelActiveSubscriptions = async (userId, companyId, cancelledById, { tra
     return updatedCount;
 };
 
-module.exports = { createSubscription, getActiveSubscription, cancelActiveSubscriptions };
+/**
+ * The subscription a write-gate should block on — a current paid cycle that
+ * has fallen into 'grace' (read-only lock, FRD §3.4) or 'suspended' (full
+ * lock, past the grace window). A row with no subscription or an 'active'
+ * one is unaffected — this only ever adds a restriction, never removes one.
+ */
+const findRestrictedSubscription = async (userId, companyId) => {
+    return await UserSubscription.findOne({
+        where: {
+            user_id: userId,
+            company_id: companyId,
+            status: { [Op.in]: ['grace', 'suspended'] },
+            is_deleted: false
+        }
+    });
+};
+
+/**
+ * Fetch a user_subscription row by its primary key, optionally within a transaction.
+ */
+const findSubscriptionById = async (subscriptionId, { transaction } = {}) => {
+    return await UserSubscription.findOne({
+        where: { id: subscriptionId, is_deleted: false },
+        transaction
+    });
+};
+
+/**
+ * Flips a pending subscription to active after a verified payment, resetting the
+ * failure/grace tracking columns. Runs inside the caller's transaction.
+ */
+const activateSubscription = async (subscriptionId, updatedById, { transaction } = {}) => {
+    const [updatedCount] = await UserSubscription.update(
+        {
+            status: 'active',
+            failed_attempt_count: 0,
+            grace_period_ends_at: null,
+            updated_at: new Date(),
+            updated_by: updatedById
+        },
+        {
+            where: { id: subscriptionId },
+            transaction
+        }
+    );
+    return updatedCount;
+};
+
+/**
+ * Flags the active subscription to stop renewing at period end (Interpretation A —
+ * access continues until end_date, no immediate cutoff, no prorated refund).
+ */
+const setCancelAtPeriodEnd = async (subscriptionId, updatedById) => {
+    const [updatedCount] = await UserSubscription.update(
+        {
+            cancel_at_period_end: true,
+            auto_renew: false,
+            updated_at: new Date(),
+            updated_by: updatedById
+        },
+        { where: { id: subscriptionId } }
+    );
+    return updatedCount;
+};
+
+/**
+ * Increments the consecutive-failure counter for a subscription and returns
+ * the new count. Runs outside any caller transaction — a failed webhook
+ * delivery shouldn't be blocked by an unrelated DB transaction elsewhere.
+ */
+const incrementFailedAttempt = async (subscriptionId, updatedById) => {
+    await UserSubscription.increment('failed_attempt_count', {
+        by: 1,
+        where: { id: subscriptionId }
+    });
+    const updated = await UserSubscription.findOne({ where: { id: subscriptionId } });
+    await UserSubscription.update(
+        { updated_by: updatedById, updated_at: new Date() },
+        { where: { id: subscriptionId } }
+    );
+    return updated?.failed_attempt_count ?? null;
+};
+
+/**
+ * Soft-locks a subscription into the grace period (FRD §3.4/§3.9) — access
+ * continues, but write actions (connection requests, deal-room messages) are
+ * blocked until either a successful renewal or the scheduled job suspends it.
+ */
+const setGracePeriod = async (subscriptionId, graceEndsAt, updatedById) => {
+    const [updatedCount] = await UserSubscription.update(
+        {
+            status: 'grace',
+            grace_period_ends_at: graceEndsAt,
+            updated_at: new Date(),
+            updated_by: updatedById
+        },
+        { where: { id: subscriptionId } }
+    );
+    return updatedCount;
+};
+
+/**
+ * All subscriptions whose grace window has expired with no successful
+ * renewal — the scheduled job flips these to 'suspended'.
+ */
+const findExpiredGraceSubscriptions = async () => {
+    return await UserSubscription.findAll({
+        where: {
+            status: 'grace',
+            grace_period_ends_at: { [Op.lte]: new Date() },
+            is_deleted: false
+        }
+    });
+};
+
+/**
+ * Flips an expired-grace subscription to 'suspended' (full lock — Phase 6's
+ * "membership ended" screen reads this state).
+ */
+const suspendSubscription = async (subscriptionId) => {
+    const [updatedCount] = await UserSubscription.update(
+        {
+            status: 'suspended',
+            updated_at: new Date()
+        },
+        { where: { id: subscriptionId } }
+    );
+    return updatedCount;
+};
+
+/**
+ * Active (not already cancelled-at-period-end) subscriptions whose end_date
+ * falls on the given calendar day — backs the 3-day/1-day expiry reminders
+ * (FRD §3.9). Includes the plan + user for the reminder notification/email.
+ */
+const findSubscriptionsExpiringOn = async (targetDate) => {
+    const startOfDay = new Date(targetDate);
+    startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date(targetDate);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    return await UserSubscription.findAll({
+        where: {
+            status: 'active',
+            cancel_at_period_end: false,
+            end_date: { [Op.between]: [startOfDay, endOfDay] },
+            is_deleted: false
+        },
+        include: [
+            {
+                model: SubscriptionPlan,
+                as: 'plan',
+                attributes: ['plan_name']
+            }
+        ]
+    });
+};
+
+module.exports = {
+    createSubscription,
+    getActiveSubscription,
+    cancelActiveSubscriptions,
+    findRestrictedSubscription,
+    findSubscriptionById,
+    activateSubscription,
+    setCancelAtPeriodEnd,
+    incrementFailedAttempt,
+    setGracePeriod,
+    findExpiredGraceSubscriptions,
+    suspendSubscription,
+    findSubscriptionsExpiringOn
+};

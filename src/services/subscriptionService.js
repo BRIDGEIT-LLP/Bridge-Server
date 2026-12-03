@@ -1,15 +1,21 @@
 'use strict';
 
+const crypto = require('crypto');
 const { addDays, format } = require('date-fns');
 const { sequelize } = require('../models');
 const subscriptionPlanRepository = require('../repositories/subscriptionPlanRepository');
 const subscriptionRepository = require('../repositories/subscriptionRepository');
+const subscriptionPaymentTransactionRepository = require('../repositories/subscriptionPaymentTransactionRepository');
+const razorpayWebhookEventRepository = require('../repositories/razorpayWebhookEventRepository');
+const companyRepository = require('../repositories/companyRepository');
+const notificationService = require('./notificationService');
 // Preserved to keep findActivePrememiumSubscription working for connectionController
 // and matchingService — the typo in the filename is intentional (matches existing file).
 const subscriptoinRepository = require('../repositories/subscriptoinRepository');
 const { errorLogger } = require('../configs/logger');
+const { razorpayClient, razorpayWebhookSecret } = require('../configs/razorpay');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES } = require('../utils/constant');
+const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, KYC_STATUS } = require('../utils/constant');
 
 /**
  * Fetch all active subscription plans.
@@ -21,14 +27,28 @@ const getPlans = async () => {
         const plans = await subscriptionPlanRepository.getActivePlans();
 
         const today = new Date();
-        const data = plans.map((plan) => ({
-            id: plan.id,
-            plan_name: plan.plan_name,
-            plan_benefits: plan.plan_benefits,
-            validity_days: plan.validity_days,
-            // Preview: "if the user subscribes today, valid until …"
-            valid_till_preview: format(addDays(today, plan.validity_days), 'dd MMM yyyy')
-        }));
+        const data = plans.map((plan) => {
+            const billingCycle = plan.plan_code === 'YEARLY' ? 'yearly' : 'monthly';
+            const baseAmount = Number(billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly);
+            const gstPercent = Number(plan.gst_percent);
+            const gstAmount = Math.round(baseAmount * (gstPercent / 100) * 100) / 100;
+            const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100;
+
+            return {
+                id: plan.id,
+                plan_name: plan.plan_name,
+                plan_code: plan.plan_code,
+                billing_cycle: billingCycle,
+                plan_benefits: plan.plan_benefits,
+                validity_days: plan.validity_days,
+                base_amount: baseAmount,
+                gst_percent: gstPercent,
+                gst_amount: gstAmount,
+                total_amount: totalAmount,
+                // Preview: "if the user subscribes today, valid until …"
+                valid_till_preview: format(addDays(today, plan.validity_days), 'dd MMM yyyy')
+            };
+        });
 
         return ServiceResponse.success({
             message: SUBSCRIPTION_PLAN_MESSAGES.PLANS_FETCH_SUCCESS,
@@ -129,7 +149,14 @@ const getUserSubscription = async ({ userId, companyId }) => {
                 plan_benefits: subscription.plan?.plan_benefits ?? [],
                 start_date: format(subscription.start_date, 'dd MMM yyyy'),
                 end_date: format(subscription.end_date, 'dd MMM yyyy'),
-                status: subscription.status
+                status: subscription.status,
+                billing_cycle: subscription.billing_cycle,
+                auto_renew: subscription.auto_renew,
+                cancel_at_period_end: subscription.cancel_at_period_end,
+                failed_attempt_count: subscription.failed_attempt_count,
+                grace_period_ends_at: subscription.grace_period_ends_at
+                    ? format(subscription.grace_period_ends_at, 'dd MMM yyyy')
+                    : null
             },
             statusCode: 200
         });
@@ -166,9 +193,551 @@ const findActivePrememiumSubscription = async (companyId, userId) => {
     }
 };
 
+/**
+ * Creates a Razorpay order for the given plan and a matching 'pending'
+ * user_subscription + subscription_payment_transaction pair.
+ * - KYC must already be Approved (defense-in-depth — the FRD locks KYC-pending/
+ *   rejected users out of every platform feature, including checkout, well before
+ *   this point, but a direct API call must not be able to bypass that).
+ * - billing_cycle is derived from the plan itself (plan_code 'YEARLY' vs anything
+ *   else), not sent by the client — a given plan row only ever has one of
+ *   price_monthly/price_yearly populated.
+ * - The Razorpay order is created before any DB write; if Razorpay is unreachable,
+ *   no pending rows are left behind (plan §6 "gateway failure" handling).
+ */
+const createCheckoutOrder = async ({ planId, userId, companyId }) => {
+    try {
+        const company = await companyRepository.getCompanyById(companyId);
+        if (!company || company.kyc_status !== KYC_STATUS.APPROVED) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.KYC_NOT_APPROVED,
+                statusCode: 403
+            });
+        }
+
+        const plan = await subscriptionPlanRepository.getPlanById(planId);
+        if (!plan) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PLAN_MESSAGES.PLAN_NOT_FOUND,
+                statusCode: 404
+            });
+        }
+
+        const billingCycle = plan.plan_code === 'YEARLY' ? 'yearly' : 'monthly';
+        const price = billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly;
+
+        if (price === null || price === undefined) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.PLAN_PRICE_NOT_CONFIGURED,
+                statusCode: 400
+            });
+        }
+
+        const baseAmount = Number(price);
+        const gstAmount = Math.round(baseAmount * (Number(plan.gst_percent) / 100) * 100) / 100;
+        const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100;
+        const amountInPaise = Math.round(totalAmount * 100);
+
+        let razorpayOrder;
+        try {
+            razorpayOrder = await razorpayClient.orders.create({
+                amount: amountInPaise,
+                currency: 'INR',
+                receipt: `sub_${userId}_${Date.now()}`,
+                notes: { plan_id: String(plan.id), user_id: userId, company_id: companyId }
+            });
+        } catch (gatewayError) {
+            errorLogger.error(gatewayError);
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.GATEWAY_UNREACHABLE,
+                statusCode: 502
+            });
+        }
+
+        const transaction = await sequelize.transaction();
+        try {
+            const startDate = new Date();
+            const endDate = addDays(startDate, plan.validity_days);
+
+            const pendingSubscription = await subscriptionRepository.createSubscription(
+                {
+                    user_id: userId,
+                    company_id: companyId,
+                    plan_id: plan.id,
+                    start_date: format(startDate, 'dd MMM yyyy'),
+                    end_date: format(endDate, 'dd MMM yyyy'),
+                    status: 'pending',
+                    billing_cycle: billingCycle,
+                    created_by: userId,
+                    created_at: new Date()
+                },
+                { transaction }
+            );
+
+            const paymentTransaction = await subscriptionPaymentTransactionRepository.createTransaction(
+                {
+                    user_subscription_id: pendingSubscription.id,
+                    user_id: userId,
+                    company_id: companyId,
+                    plan_id: plan.id,
+                    amount: totalAmount,
+                    currency: 'INR',
+                    billing_cycle: billingCycle,
+                    payment_gateway: 'razorpay',
+                    gateway_order_id: razorpayOrder.id,
+                    status: 'pending',
+                    created_by: userId,
+                    created_at: new Date()
+                },
+                { transaction }
+            );
+
+            await transaction.commit();
+
+            return ServiceResponse.success({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.ORDER_CREATE_SUCCESS,
+                data: {
+                    order_id: razorpayOrder.id,
+                    amount: amountInPaise,
+                    currency: 'INR',
+                    key_id: process.env.RAZORPAY_TEST_API_KEY,
+                    plan_name: plan.plan_name,
+                    billing_cycle: billingCycle,
+                    base_amount: baseAmount,
+                    gst_amount: gstAmount,
+                    total_amount: totalAmount,
+                    subscription_id: pendingSubscription.id,
+                    transaction_id: paymentTransaction.id
+                },
+                statusCode: 201
+            });
+        } catch (dbError) {
+            await transaction.rollback();
+            throw dbError;
+        }
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.ORDER_CREATE_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * Verifies the Razorpay checkout signature for a pending order and, on success,
+ * activates the matching user_subscription (and cancels any other active
+ * subscription the user may still have — e.g. a renewal while the old cycle is
+ * still technically active).
+ */
+const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razorpaySignature, userId, companyId }) => {
+    try {
+        const paymentTransaction = await subscriptionPaymentTransactionRepository.findPendingByGatewayOrderId(
+            razorpayOrderId,
+            userId,
+            companyId
+        );
+
+        if (!paymentTransaction) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.TRANSACTION_NOT_FOUND,
+                statusCode: 404
+            });
+        }
+
+        const expectedSignature = crypto
+            .createHmac('sha256', process.env.RAZORPAY_TEST_SECRET)
+            .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+            .digest('hex');
+
+        if (expectedSignature !== razorpaySignature) {
+            await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
+                failureReason: 'Signature verification failed',
+                updatedById: userId
+            });
+
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.SIGNATURE_INVALID,
+                statusCode: 400
+            });
+        }
+
+        const transaction = await sequelize.transaction();
+        try {
+            await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, userId, { transaction });
+
+            await subscriptionRepository.activateSubscription(paymentTransaction.user_subscription_id, userId, { transaction });
+
+            await subscriptionPaymentTransactionRepository.markSuccess(
+                paymentTransaction.id,
+                {
+                    gatewayPaymentId: razorpayPaymentId,
+                    gatewaySignature: razorpaySignature,
+                    updatedById: userId
+                },
+                { transaction }
+            );
+
+            await transaction.commit();
+
+            const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
+
+            await notificationService.notifyUser({
+                userId,
+                companyId,
+                type: 'PAYMENT_SUCCESS',
+                title: 'Payment successful',
+                message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
+                data: { subscription_id: activatedSubscription.id, gateway_payment_id: razorpayPaymentId }
+            });
+
+            return ServiceResponse.success({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
+                data: {
+                    subscription_id: activatedSubscription.id,
+                    status: activatedSubscription.status,
+                    billing_cycle: activatedSubscription.billing_cycle,
+                    start_date: format(activatedSubscription.start_date, 'dd MMM yyyy'),
+                    end_date: format(activatedSubscription.end_date, 'dd MMM yyyy'),
+                    transaction_id: paymentTransaction.id,
+                    gateway_payment_id: razorpayPaymentId
+                },
+                statusCode: 200
+            });
+        } catch (dbError) {
+            await transaction.rollback();
+            throw dbError;
+        }
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * Full payment history for the authenticated user+company — backs the
+ * "History and invoices" table (FRD §3.9/S31). No PDF/invoice-number
+ * generation yet (open question, plan §8 Q5); this returns the raw
+ * transaction ledger.
+ */
+const getInvoices = async ({ userId, companyId }) => {
+    try {
+        const transactions = await subscriptionPaymentTransactionRepository.listTransactions(userId, companyId);
+
+        const data = transactions.map((tx) => ({
+            transaction_id: tx.id,
+            plan_name: tx.plan?.plan_name ?? null,
+            billing_cycle: tx.billing_cycle,
+            amount: Number(tx.amount),
+            currency: tx.currency,
+            status: tx.status,
+            payment_method: tx.payment_method,
+            paid_at: tx.paid_at ? format(tx.paid_at, 'dd MMM yyyy') : null,
+            created_at: format(tx.created_at, 'dd MMM yyyy')
+        }));
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICES_FETCH_SUCCESS,
+            data,
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICES_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * "Cancel membership" — Interpretation A (plan §8 Q2, locked 2026-12-01):
+ * access continues until end_date, no prorated refund, simply stops renewing.
+ * Does not touch status; only flips cancel_at_period_end/auto_renew.
+ */
+const cancelSubscription = async ({ userId, companyId }) => {
+    try {
+        const subscription = await subscriptionRepository.getActiveSubscription(userId, companyId);
+
+        if (!subscription) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.NO_ACTIVE_SUBSCRIPTION_TO_CANCEL,
+                statusCode: 404
+            });
+        }
+
+        if (subscription.cancel_at_period_end) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.ALREADY_CANCELLED,
+                statusCode: 400
+            });
+        }
+
+        await subscriptionRepository.setCancelAtPeriodEnd(subscription.id, userId);
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.CANCEL_SUCCESS,
+            data: {
+                subscription_id: subscription.id,
+                end_date: format(subscription.end_date, 'dd MMM yyyy'),
+                cancel_at_period_end: true
+            },
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.CANCEL_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * Activates (or idempotently no-ops) the subscription tied to a gateway order,
+ * reusing the same cancel-other-actives + activate + mark-success sequence as
+ * verifyCheckoutPayment. Used by the webhook for payment.captured/order.paid —
+ * no signature param here because the whole webhook payload was already
+ * HMAC-verified in handleRazorpayWebhook before this runs.
+ */
+const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId, paymentMethod }) => {
+    const paymentTransaction = await subscriptionPaymentTransactionRepository.findByGatewayOrderId(gatewayOrderId);
+
+    // Nothing in our system for this order (e.g. a stray test-mode event) — nothing to do.
+    if (!paymentTransaction) return;
+
+    // Already activated — most likely the client-side checkout/verify call won the race
+    // against this webhook delivery. Idempotent no-op.
+    if (paymentTransaction.status === 'success') return;
+
+    const transaction = await sequelize.transaction();
+    try {
+        await subscriptionRepository.cancelActiveSubscriptions(
+            paymentTransaction.user_id,
+            paymentTransaction.company_id,
+            paymentTransaction.user_id,
+            { transaction }
+        );
+        await subscriptionRepository.activateSubscription(paymentTransaction.user_subscription_id, paymentTransaction.user_id, { transaction });
+        await subscriptionPaymentTransactionRepository.markSuccess(
+            paymentTransaction.id,
+            {
+                gatewayPaymentId,
+                gatewaySignature: null,
+                paymentMethod,
+                updatedById: paymentTransaction.user_id
+            },
+            { transaction }
+        );
+        await transaction.commit();
+    } catch (dbError) {
+        await transaction.rollback();
+        throw dbError;
+    }
+
+    const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
+    await notificationService.notifyUser({
+        userId: paymentTransaction.user_id,
+        companyId: paymentTransaction.company_id,
+        type: 'PAYMENT_SUCCESS',
+        title: 'Payment successful',
+        message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
+        data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
+    });
+};
+
+/**
+ * Marks a still-pending transaction as failed from a payment.failed webhook,
+ * and — if this was a renewal attempt against an already-active-or-grace
+ * subscription — advances the failure/grace state machine (FRD §3.4):
+ * increments failed_attempt_count, and on the 2nd consecutive failure,
+ * soft-locks that subscription into 'grace' for 48h.
+ */
+const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason }) => {
+    const paymentTransaction = await subscriptionPaymentTransactionRepository.findByGatewayOrderId(gatewayOrderId);
+
+    if (!paymentTransaction || paymentTransaction.status !== 'pending') return;
+
+    await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
+        failureReason,
+        updatedById: paymentTransaction.user_id
+    });
+
+    await notificationService.notifyUser({
+        userId: paymentTransaction.user_id,
+        companyId: paymentTransaction.company_id,
+        type: 'PAYMENT_FAILED',
+        title: 'Payment failed',
+        message: `We couldn't process your payment${failureReason ? `: ${failureReason}` : '.'}`,
+        data: { transaction_id: paymentTransaction.id }
+    });
+
+    // A first-time purchase failing has no existing active cycle to escalate —
+    // nothing more to do than the failure notification above.
+    const currentSubscription = await subscriptionRepository.getActiveSubscription(
+        paymentTransaction.user_id,
+        paymentTransaction.company_id
+    );
+    if (!currentSubscription || currentSubscription.id === paymentTransaction.user_subscription_id) return;
+
+    const newFailedCount = await subscriptionRepository.incrementFailedAttempt(currentSubscription.id, paymentTransaction.user_id);
+
+    if (newFailedCount >= 2) {
+        const graceEndsAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+        await subscriptionRepository.setGracePeriod(currentSubscription.id, graceEndsAt, paymentTransaction.user_id);
+
+        await notificationService.notifyUser({
+            userId: paymentTransaction.user_id,
+            companyId: paymentTransaction.company_id,
+            type: 'SUBSCRIPTION_GRACE',
+            title: 'Membership in grace period',
+            message: `Your last ${newFailedCount} renewal attempts failed. You can still view everything, but sending requests and messages is paused until ${format(graceEndsAt, 'dd MMM yyyy, h:mm a')} unless you renew sooner.`,
+            data: { subscription_id: currentSubscription.id, grace_period_ends_at: graceEndsAt }
+        });
+    }
+};
+
+/**
+ * Dispatches a verified webhook event to the right handler. Unknown event
+ * types are recorded (by the caller) but otherwise ignored.
+ */
+const processRazorpayEvent = async (eventType, payload) => {
+    switch (eventType) {
+        case 'payment.captured': {
+            const paymentEntity = payload.payload?.payment?.entity;
+            if (!paymentEntity?.order_id) return;
+            await activateTransactionFromWebhook({
+                gatewayOrderId: paymentEntity.order_id,
+                gatewayPaymentId: paymentEntity.id,
+                paymentMethod: paymentEntity.method ?? null
+            });
+            return;
+        }
+        case 'order.paid': {
+            const orderEntity = payload.payload?.order?.entity;
+            const paymentEntity = payload.payload?.payment?.entity;
+            if (!orderEntity?.id) return;
+            await activateTransactionFromWebhook({
+                gatewayOrderId: orderEntity.id,
+                gatewayPaymentId: paymentEntity?.id ?? null,
+                paymentMethod: paymentEntity?.method ?? null
+            });
+            return;
+        }
+        case 'payment.failed': {
+            const paymentEntity = payload.payload?.payment?.entity;
+            if (!paymentEntity?.order_id) return;
+            await markTransactionFailedFromWebhook({
+                gatewayOrderId: paymentEntity.order_id,
+                failureReason: paymentEntity.error_description ?? 'Payment failed'
+            });
+            return;
+        }
+        default:
+            return;
+    }
+};
+
+/**
+ * Verifies the X-Razorpay-Signature over the raw request body, persists the
+ * delivery (deduped on a synthesized event id so retries don't double-process),
+ * and dispatches it to processRazorpayEvent.
+ *
+ * Returns 400 for a bad signature (Razorpay won't retry those), 200 once the
+ * event is durably recorded and processed (or was already a duplicate), and
+ * 500 if processing itself throws — so Razorpay retries and we get another
+ * attempt against the same stored-but-unprocessed row next delivery.
+ */
+const handleRazorpayWebhook = async ({ rawBody, signature }) => {
+    try {
+        const expectedSignature = crypto.createHmac('sha256', razorpayWebhookSecret).update(rawBody).digest('hex');
+
+        if (!signature || expectedSignature !== signature) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_SIGNATURE_INVALID,
+                statusCode: 400
+            });
+        }
+
+        const payload = JSON.parse(rawBody.toString('utf8'));
+        const eventType = payload.event;
+        const entityId = payload.payload?.payment?.entity?.id ?? payload.payload?.order?.entity?.id ?? 'unknown';
+        // Deterministic per actual event occurrence — retried deliveries of the
+        // same event carry the same entity id + created_at, so this collapses them.
+        const eventId = `${eventType}:${entityId}:${payload.created_at}`;
+
+        let webhookEventRow = await razorpayWebhookEventRepository.findByEventId(eventId);
+
+        if (webhookEventRow?.processed_at) {
+            return ServiceResponse.success({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_DUPLICATE,
+                statusCode: 200
+            });
+        }
+
+        if (!webhookEventRow) {
+            webhookEventRow = await razorpayWebhookEventRepository.createEvent(eventId, eventType, payload);
+        }
+
+        try {
+            await processRazorpayEvent(eventType, payload);
+            await razorpayWebhookEventRepository.markProcessed(webhookEventRow.id);
+
+            return ServiceResponse.success({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_PROCESSED,
+                statusCode: 200
+            });
+        } catch (processError) {
+            errorLogger.error(processError);
+            await razorpayWebhookEventRepository.markError(webhookEventRow.id, processError.message);
+
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_PROCESSING_FAILED,
+                statusCode: 500
+            });
+        }
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_PROCESSING_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * Write-action gate (FRD §3.4/§3.9 grace-period read-only lock) — call this
+ * from any endpoint that creates/sends something (connection requests,
+ * deal-room messages) before the action is performed. Returns
+ * { restricted: false } for everyone else (no subscription at all, active,
+ * expired, cancelled — those are unaffected and keep today's free-tier
+ * behavior), or { restricted: true, status, message } for 'grace'/'suspended'.
+ */
+const checkWriteRestriction = async ({ userId, companyId }) => {
+    const subscription = await subscriptionRepository.findRestrictedSubscription(userId, companyId);
+
+    if (!subscription) return { restricted: false };
+
+    const message =
+        subscription.status === 'suspended'
+            ? SUBSCRIPTION_MESSAGES.SUBSCRIPTION_EXPIRED
+            : 'Your membership is in a grace period after a failed renewal payment — renew to send requests or messages again.';
+
+    return { restricted: true, status: subscription.status, message };
+};
+
 module.exports = {
     getPlans,
     selectPlan,
     getUserSubscription,
-    findActivePrememiumSubscription
+    findActivePrememiumSubscription,
+    createCheckoutOrder,
+    verifyCheckoutPayment,
+    getInvoices,
+    cancelSubscription,
+    handleRazorpayWebhook,
+    checkWriteRestriction
 };

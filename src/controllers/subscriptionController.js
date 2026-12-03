@@ -2,7 +2,7 @@
 
 const { errorLogger } = require('../configs/logger');
 const subscriptionService = require('../services/subscriptionService');
-const { SUBSCRIPTION_PLAN_MESSAGES } = require('../utils/constant');
+const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 
 /**
@@ -116,4 +116,198 @@ const getUserSubscription = async (req, res, next) => {
     }
 };
 
-module.exports = { getPlans, selectPlan, getUserSubscription };
+/**
+ * POST /api/v1/subscriptions/checkout/order
+ * Body: { plan_id: number }
+ * Creates a Razorpay order for the given plan and a matching pending
+ * subscription + transaction pair. Returns the Razorpay order details
+ * the frontend needs to open Checkout.js.
+ */
+const createCheckoutOrder = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+        const { plan_id } = req.body;
+
+        const result = await subscriptionService.createCheckoutOrder({
+            planId: parseInt(plan_id, 10),
+            userId,
+            companyId
+        });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.ORDER_CREATE_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * POST /api/v1/subscriptions/checkout/verify
+ * Body: { razorpay_order_id, razorpay_payment_id, razorpay_signature }
+ * Verifies the Razorpay signature and, on success, activates the pending
+ * subscription tied to that order.
+ */
+const verifyCheckoutPayment = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+        const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+
+        const result = await subscriptionService.verifyCheckoutPayment({
+            razorpayOrderId: razorpay_order_id,
+            razorpayPaymentId: razorpay_payment_id,
+            razorpaySignature: razorpay_signature,
+            userId,
+            companyId
+        });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * GET /api/v1/subscriptions/invoices
+ * Returns the authenticated user's full payment transaction history.
+ */
+const getInvoices = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+
+        const result = await subscriptionService.getInvoices({ userId, companyId });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICES_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * POST /api/v1/subscriptions/cancel
+ * Flags the authenticated user's active subscription to stop renewing at
+ * the end of the current period.
+ */
+const cancelSubscription = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+
+        const result = await subscriptionService.cancelSubscription({ userId, companyId });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.CANCEL_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * POST /api/v1/subscriptions/webhook
+ * No auth middleware — Razorpay calls this directly with no session cookie.
+ * Authenticity comes entirely from the X-Razorpay-Signature HMAC, verified in
+ * the service against the raw request body (req.body is a Buffer here; see
+ * the express.raw() exception registered for this path in app.js).
+ */
+const handleWebhook = async (req, res) => {
+    try {
+        const result = await subscriptionService.handleRazorpayWebhook({
+            rawBody: req.body,
+            signature: req.headers['x-razorpay-signature']
+        });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_PROCESSING_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+module.exports = {
+    getPlans,
+    selectPlan,
+    getUserSubscription,
+    createCheckoutOrder,
+    verifyCheckoutPayment,
+    getInvoices,
+    cancelSubscription,
+    handleWebhook
+};

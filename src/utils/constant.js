@@ -443,7 +443,13 @@ const PERMISSIONS = {
     SUBSCRIPTION: {
         VIEW_PLANS: 'SUBSCRIPTION.VIEW_PLANS',
         SELECT_PLAN: 'SUBSCRIPTION.SELECT_PLAN',
-        VIEW_MY_SUBSCRIPTION: 'SUBSCRIPTION.VIEW_MY_SUBSCRIPTION'
+        VIEW_MY_SUBSCRIPTION: 'SUBSCRIPTION.VIEW_MY_SUBSCRIPTION',
+        VIEW_INVOICES: 'SUBSCRIPTION.VIEW_INVOICES',
+        CANCEL_SUBSCRIPTION: 'SUBSCRIPTION.CANCEL_SUBSCRIPTION'
+    },
+    NOTIFICATION: {
+        VIEW: 'NOTIFICATION.VIEW',
+        MARK_READ: 'NOTIFICATION.MARK_READ'
     },
     CONNECTION: {
         SEND_REQUEST: 'CONNECTION.SEND_REQUEST',
@@ -926,6 +932,37 @@ const SUBSCRIPTION_PLAN_MESSAGES = {
     SUBSCRIPTION_FETCH_FAILED: 'Error encountered while fetching subscription details'
 };
 
+const SUBSCRIPTION_PAYMENT_MESSAGES = {
+    KYC_NOT_APPROVED: 'KYC verification must be approved before purchasing a Premium Membership',
+    PLAN_PRICE_NOT_CONFIGURED: 'Selected plan does not have a price configured for this billing cycle',
+    ORDER_CREATE_SUCCESS: 'Payment order created successfully',
+    ORDER_CREATE_FAILED: 'Error encountered while creating the payment order',
+    GATEWAY_UNREACHABLE: 'Unable to reach the payment gateway. Please try again in a moment.',
+    VERIFY_FIELDS_REQUIRED: 'razorpay_order_id, razorpay_payment_id and razorpay_signature are all required',
+    TRANSACTION_NOT_FOUND: 'No pending payment found for this order',
+    SIGNATURE_INVALID: 'Payment signature verification failed',
+    PAYMENT_VERIFY_SUCCESS: 'Payment verified and subscription activated successfully',
+    PAYMENT_VERIFY_FAILED: 'Error encountered while verifying the payment',
+    INVOICES_FETCH_SUCCESS: 'Payment history fetched successfully',
+    INVOICES_FETCH_FAILED: 'Error encountered while fetching payment history',
+    NO_ACTIVE_SUBSCRIPTION_TO_CANCEL: 'No active subscription found to cancel',
+    ALREADY_CANCELLED: 'This subscription is already set to cancel at the end of the current period',
+    CANCEL_SUCCESS: 'Your membership will not renew after the current period ends',
+    CANCEL_FAILED: 'Error encountered while cancelling the subscription',
+    WEBHOOK_SIGNATURE_INVALID: 'Webhook signature verification failed',
+    WEBHOOK_PROCESSED: 'Webhook processed',
+    WEBHOOK_DUPLICATE: 'Duplicate webhook delivery ignored',
+    WEBHOOK_PROCESSING_FAILED: 'Error encountered while processing webhook'
+};
+
+const NOTIFICATION_MESSAGES = {
+    FETCH_SUCCESS: 'Notifications fetched successfully',
+    FETCH_FAILED: 'Error encountered while fetching notifications',
+    NOT_FOUND: 'Notification not found',
+    MARK_READ_SUCCESS: 'Notification marked as read',
+    MARK_READ_FAILED: 'Error encountered while updating the notification'
+};
+
 const DATA_TYPES = {
     STRING: 'string',
     INTEGER: 'integer',
@@ -968,7 +1005,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, USER_ROLES_CODE, ADMIN_ROLES_CODE,
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
     DEAL_ROOM_TERM_SHEET_MESSAGES, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
-    SUBSCRIPTION_PLAN_MESSAGES,
+    SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, NOTIFICATION_MESSAGES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,
     ADMIN_PROFILE_MESSAGES, ROLE_SWITCH_MESSAGES, ADMIN_USER_DETAIL_MESSAGES, LOGIN_LOCKOUT_LIMITS,

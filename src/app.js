@@ -34,6 +34,8 @@ const { initSockets } = require('./sockets');
 const userSessionRoutes = require('./routes/userSessionRoutes');
 const faqRoutes = require('./routes/faqRoutes');
 const subscriptionRoutes = require('./routes/subscriptionRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
+const { registerSubscriptionJobs } = require('./jobs/subscriptionJobs');
 
 const app = express();
 
@@ -56,6 +58,12 @@ const corsOriginCheck = (origin, callback) => {
 };
 app.use(cors({ origin: corsOriginCheck, credentials: true }));
 app.use(cookieParser());
+
+// Razorpay webhook signature verification needs the exact raw request bytes
+// (HMAC over the unparsed body) — must run before express.json() parses/
+// consumes the stream, and only for this one path so every other route still
+// gets a parsed JSON body as usual.
+app.use('/api/v1/subscriptions/webhook', express.raw({ type: '*/*' }));
 app.use(express.json());
 
 // Application request response logger
@@ -73,6 +81,7 @@ app.use('/api/v1/sessions', userSessionRoutes);
 app.use('/api/v1/meetings', meetingRoutes);
 app.use('/api/v1/faqs', faqRoutes);
 app.use('/api/v1/subscriptions', subscriptionRoutes);
+app.use('/api/v1/notifications', notificationRoutes);
 
 app.get('/', (req, res) => {
     return HttpResponse.success(res, {
@@ -107,6 +116,7 @@ server.listen(SERVER_PORT, () => {
                 .catch(err => console.error('Failed to load suspended users into Redis:', err));
             adminSuspensionCacheService.loadSuspendedAdminsIntoCache()
                 .catch(err => console.error('Failed to load suspended admins into Redis:', err));
+            registerSubscriptionJobs();
         })
         .catch(err => console.error('Unable to connect to the database:', err));
     console.info(`Server is running on port http://localhost:${SERVER_PORT}`);

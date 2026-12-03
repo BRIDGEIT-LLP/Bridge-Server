@@ -1,0 +1,39 @@
+'use strict';
+
+const Joi = require('joi');
+const HttpResponse = require('../utils/HttpResponse');
+
+const createCheckoutOrderSchema = Joi.object({
+    plan_id: Joi.number().integer().positive().required().messages({
+        'number.base': 'plan_id must be a number',
+        'number.integer': 'plan_id must be an integer',
+        'number.positive': 'plan_id must be a positive number',
+        'any.required': 'plan_id is required'
+    })
+});
+
+const verifyCheckoutPaymentSchema = Joi.object({
+    razorpay_order_id: Joi.string().required().messages({
+        'string.base': 'razorpay_order_id must be a string',
+        'any.required': 'razorpay_order_id is required'
+    }),
+    razorpay_payment_id: Joi.string().required().messages({
+        'string.base': 'razorpay_payment_id must be a string',
+        'any.required': 'razorpay_payment_id is required'
+    }),
+    razorpay_signature: Joi.string().required().messages({
+        'string.base': 'razorpay_signature must be a string',
+        'any.required': 'razorpay_signature is required'
+    })
+});
+
+const validate = (schema) => (req, res, next) => {
+    const { error } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+        const messages = error.details.map((d) => d.message);
+        return HttpResponse.error(res, { message: messages, statusCode: 400 });
+    }
+    next();
+};
+
+module.exports = { createCheckoutOrderSchema, verifyCheckoutPaymentSchema, validate };

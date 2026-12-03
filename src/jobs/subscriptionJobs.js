@@ -1,0 +1,84 @@
+'use strict';
+
+const cron = require('node-cron');
+const { addDays, format } = require('date-fns');
+const subscriptionRepository = require('../repositories/subscriptionRepository');
+const notificationService = require('../services/notificationService');
+const { errorLogger } = require('../configs/logger');
+
+/**
+ * Grace → suspended (FRD §3.4): a subscription that's been in 'grace' for
+ * 48h with no successful renewal loses access entirely. Run frequently
+ * enough that the 48h cutoff feels prompt, not exact-to-the-second.
+ */
+const suspendExpiredGraceSubscriptions = async () => {
+    try {
+        const expired = await subscriptionRepository.findExpiredGraceSubscriptions();
+
+        for (const subscription of expired) {
+            await subscriptionRepository.suspendSubscription(subscription.id);
+
+            await notificationService.notifyUser({
+                userId: subscription.user_id,
+                companyId: subscription.company_id,
+                type: 'SUBSCRIPTION_SUSPENDED',
+                title: 'Membership suspended',
+                message: 'Your grace period ended without a successful renewal, so your membership is now suspended. Renew to restore access.',
+                data: { subscription_id: subscription.id }
+            });
+        }
+
+        if (expired.length > 0) {
+            console.info(`[subscriptionJobs] Suspended ${expired.length} subscription(s) past their grace period.`);
+        }
+    } catch (error) {
+        errorLogger.error(error);
+    }
+};
+
+/**
+ * Expiry reminders (FRD §3.9) — "Expiring Soon" banner support, fired once on
+ * the 3-day mark and once on the 1-day mark before end_date.
+ */
+const sendExpiryReminders = async () => {
+    try {
+        for (const daysAhead of [3, 1]) {
+            const targetDate = addDays(new Date(), daysAhead);
+            const expiring = await subscriptionRepository.findSubscriptionsExpiringOn(targetDate);
+
+            for (const subscription of expiring) {
+                await notificationService.notifyUser({
+                    userId: subscription.user_id,
+                    companyId: subscription.company_id,
+                    type: 'SUBSCRIPTION_EXPIRY_REMINDER',
+                    title: daysAhead === 1 ? 'Membership expires tomorrow' : 'Membership expiring soon',
+                    message: `Your ${subscription.plan?.plan_name ?? 'membership'} ends on ${format(subscription.end_date, 'dd MMM yyyy')}. Renew to keep uninterrupted access.`,
+                    data: { subscription_id: subscription.id, days_ahead: daysAhead }
+                });
+            }
+        }
+    } catch (error) {
+        errorLogger.error(error);
+    }
+};
+
+/**
+ * Registers both jobs on node-cron schedules. Called once from app.js at
+ * process startup — this runs inside the same process as the API server,
+ * there's no separate worker process in this codebase.
+ */
+const registerSubscriptionJobs = () => {
+    // Hourly — keeps the 48h grace cutoff reasonably prompt without hammering the DB.
+    cron.schedule('0 * * * *', suspendExpiredGraceSubscriptions);
+
+    // Once daily — reminders only need calendar-day granularity.
+    cron.schedule('0 9 * * *', sendExpiryReminders);
+
+    console.info('[subscriptionJobs] Registered grace-suspend (hourly) and expiry-reminder (daily 09:00) jobs.');
+};
+
+module.exports = {
+    registerSubscriptionJobs,
+    suspendExpiredGraceSubscriptions,
+    sendExpiryReminders
+};

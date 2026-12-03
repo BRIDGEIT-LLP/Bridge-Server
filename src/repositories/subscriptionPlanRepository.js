@@ -12,7 +12,7 @@ const getActivePlans = async () => {
             is_active: true,
             is_deleted: false
         },
-        attributes: ['id', 'plan_name', 'plan_benefits', 'validity_days'],
+        attributes: ['id', 'plan_name', 'plan_code', 'plan_benefits', 'validity_days', 'price_monthly', 'price_yearly', 'gst_percent'],
         order: [['validity_days', 'ASC']]
     });
 };
@@ -28,7 +28,7 @@ const getPlanById = async (planId) => {
             is_active: true,
             is_deleted: false
         },
-        attributes: ['id', 'plan_name', 'plan_benefits', 'validity_days']
+        attributes: ['id', 'plan_name', 'plan_code', 'plan_benefits', 'validity_days', 'price_monthly', 'price_yearly', 'gst_percent']
     });
 };
 
