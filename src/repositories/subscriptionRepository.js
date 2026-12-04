@@ -223,7 +223,15 @@ const setGracePeriod = async (subscriptionId, graceEndsAt, updatedById) => {
 const extendEndDate = async (subscriptionId, extraDays, { transaction } = {}) => {
     const subscription = await UserSubscription.findOne({ where: { id: subscriptionId }, transaction });
     if (!subscription) return null;
-    const newEndDate = new Date(subscription.end_date);
+    // Extends from max(now, current end_date), not blindly from the stored
+    // end_date — admin "extend trial" can target a trial whose end_date has
+    // already passed but the expiry job hasn't caught up to yet. Extending
+    // from that stale past date would grant fewer days than requested (e.g.
+    // a trial that lapsed 5 days ago, extended by 7, would land 2 days from
+    // now instead of 7).
+    const now = new Date();
+    const base = subscription.end_date > now ? new Date(subscription.end_date) : now;
+    const newEndDate = new Date(base);
     newEndDate.setDate(newEndDate.getDate() + extraDays);
     await UserSubscription.update(
         { end_date: newEndDate, updated_at: new Date() },

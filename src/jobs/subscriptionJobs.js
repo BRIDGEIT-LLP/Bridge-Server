@@ -20,7 +20,13 @@ const suspendExpiredGraceSubscriptions = async () => {
             // Per-row try/catch — one failing row (bad data, a transient DB
             // hiccup) must not abort the rest of the batch.
             try {
-                await subscriptionRepository.suspendSubscription(subscription.id);
+                // suspendSubscription's own WHERE guards against a renewal that
+                // landed between findExpiredGraceSubscriptions' SELECT and here —
+                // 0 means the row is no longer 'grace' (the user renewed), so
+                // sending "your membership is now suspended" would be flatly
+                // wrong for someone who just paid.
+                const updatedCount = await subscriptionRepository.suspendSubscription(subscription.id);
+                if (!updatedCount) continue;
 
                 await notificationService.notifyUser({
                     userId: subscription.user_id,
@@ -57,7 +63,11 @@ const expireEndedSubscriptions = async () => {
 
         for (const subscription of ended) {
             try {
-                await subscriptionRepository.expireSubscription(subscription.id);
+                // Same race guard as suspendSubscription above — 0 means a
+                // renewal already moved this row off active/trial, so skip
+                // the "your membership expired" notification entirely.
+                const updatedCount = await subscriptionRepository.expireSubscription(subscription.id);
+                if (!updatedCount) continue;
 
                 await notificationService.notifyUser({
                     userId: subscription.user_id,
