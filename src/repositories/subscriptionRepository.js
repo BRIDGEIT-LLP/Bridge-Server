@@ -343,7 +343,11 @@ const findSubscriptionsExpiringOn = async (targetDate) => {
 
     return await UserSubscription.findAll({
         where: {
-            status: 'active',
+            // 'trial' included too — a trial ending soon needs the same
+            // "becomes locked out in N days" reminder as a paid renewal, and
+            // without it the entire trial cohort (this feature's whole first
+            // touchpoint) never got a reminder at all.
+            status: { [Op.in]: ['active', 'trial'] },
             cancel_at_period_end: false,
             end_date: { [Op.between]: [startOfDay, endOfDay] },
             is_deleted: false

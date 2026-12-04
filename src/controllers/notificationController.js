@@ -32,8 +32,13 @@ const getNotifications = async (req, res) => {
  */
 const markNotificationRead = async (req, res) => {
     try {
+        const notificationId = Number(req.params.id);
+        if (!Number.isInteger(notificationId) || notificationId <= 0) {
+            return HttpResponse.error(res, { message: NOTIFICATION_MESSAGES.NOT_FOUND, statusCode: 400 });
+        }
+
         const result = await notificationService.markAsRead({
-            notificationId: parseInt(req.params.id, 10),
+            notificationId,
             userId: req.userId
         });
 

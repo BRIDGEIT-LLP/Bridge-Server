@@ -131,6 +131,11 @@ const selectPlan = async ({ planId, userId, companyId }, { transaction: external
                 start_date: format(startDate, 'dd MMM yyyy'),
                 end_date: format(endDate, 'dd MMM yyyy'),
                 status: 'active',
+                // Derived from the plan itself, same as createCheckoutOrder/
+                // extendTrial — without this, an admin "Activate" on a yearly
+                // plan silently defaulted to the billing_cycle column default
+                // ('monthly'), showing the wrong cycle everywhere downstream.
+                billing_cycle: plan.plan_code === 'YEARLY' ? 'yearly' : 'monthly',
                 created_by: userId,
                 created_at: new Date()
             },
@@ -335,10 +340,24 @@ const applyReferralCreditIfEligible = async (referredUserId) => {
     const referrerSubscription = await subscriptionRepository.getActiveSubscription(credit.referrer_user_id, credit.referrer_company_id);
     if (!referrerSubscription) return; // Referrer has no active cycle to extend — nothing to credit yet.
 
-    const claimed = await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id);
-    if (!claimed) return; // Lost the race to another concurrent call for the same credit.
-
-    await subscriptionRepository.extendEndDate(referrerSubscription.id, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS);
+    // markApplied + extendEndDate share a transaction — without it, a failure
+    // between the two (e.g. a transient DB error on extendEndDate) leaves the
+    // credit permanently marked 'applied' with the referrer never actually
+    // credited, and nothing would ever retry it.
+    const transaction = await sequelize.transaction();
+    let claimed;
+    try {
+        claimed = await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id, { transaction });
+        if (!claimed) {
+            await transaction.rollback();
+            return; // Lost the race to another concurrent call for the same credit.
+        }
+        await subscriptionRepository.extendEndDate(referrerSubscription.id, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS, { transaction });
+        await transaction.commit();
+    } catch (dbError) {
+        await transaction.rollback();
+        throw dbError;
+    }
 
     await notificationService.notifyUser({
         userId: credit.referrer_user_id,
@@ -911,7 +930,24 @@ const handleRazorpayWebhook = async ({ rawBody, signature }) => {
         }
 
         if (!webhookEventRow) {
-            webhookEventRow = await razorpayWebhookEventRepository.createEvent(eventId, eventType, payload);
+            try {
+                webhookEventRow = await razorpayWebhookEventRepository.createEvent(eventId, eventType, payload);
+            } catch (createError) {
+                // Two near-simultaneous retries of the same delivery can both pass
+                // the findByEventId check above and then race on the unique
+                // constraint here — exactly the case the repository's own comment
+                // says callers must handle. Re-fetch instead of letting this 500
+                // (which would otherwise make Razorpay retry a delivery that was
+                // actually received fine).
+                if (createError.name !== 'SequelizeUniqueConstraintError') throw createError;
+                webhookEventRow = await razorpayWebhookEventRepository.findByEventId(eventId);
+                if (webhookEventRow?.processed_at) {
+                    return ServiceResponse.success({
+                        message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_DUPLICATE,
+                        statusCode: 200
+                    });
+                }
+            }
         }
 
         try {
