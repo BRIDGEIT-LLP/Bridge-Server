@@ -948,7 +948,10 @@ const SUBSCRIPTION_PLAN_MESSAGES = {
 // silently drift apart.
 const SUBSCRIPTION_CONFIG = {
     REFERRAL_FREE_DAYS: 30,
-    GRACE_PERIOD_HOURS: 48
+    GRACE_PERIOD_HOURS: 48,
+    // Fallback used only if the configured trial-days value is missing/invalid —
+    // matches the existing free-tier trial default (TRIAL_DAYS_LIMITS.FREE).
+    DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE
 };
 
 const SUBSCRIPTION_PAYMENT_MESSAGES = {

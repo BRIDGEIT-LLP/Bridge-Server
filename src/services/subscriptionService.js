@@ -386,8 +386,17 @@ const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction
     const plan = await subscriptionPlanRepository.getPlanByCode('MONTHLY');
     if (!plan) return null; // No plan configured yet — nothing to attach the trial to.
 
+    // Falls back to the platform default rather than feeding a bad config
+    // value into addDays — a missing/zero/non-numeric allowedFreeTrialDays
+    // (e.g. an unset trial-config row) would otherwise produce an Invalid
+    // Date here, which fails the subscription insert and rolls back the
+    // *entire KYC approval* over an unrelated config problem.
+    const safeTrialDays = Number.isFinite(Number(trialDays)) && Number(trialDays) > 0
+        ? Number(trialDays)
+        : SUBSCRIPTION_CONFIG.DEFAULT_TRIAL_DAYS;
+
     const startDate = new Date();
-    const endDate = addDays(startDate, trialDays);
+    const endDate = addDays(startDate, safeTrialDays);
 
     return await subscriptionRepository.createSubscription(
         {
