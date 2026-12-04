@@ -420,6 +420,28 @@ const getUserById = async (userId) => {
     });
 };
 
+/**
+ * Looks up the user who owns a given referral code — case-insensitive, since
+ * people tend to retype codes in whatever casing they feel like.
+ */
+const findByReferralCode = async (referralCode) => {
+    return await User.findOne({
+        where: sequelize.where(sequelize.fn('upper', sequelize.col('referral_code')), referralCode.toUpperCase())
+    });
+};
+
+/**
+ * Persists a lazily-generated referral code for a user who doesn't have one
+ * yet. Guarded by the caller re-checking uniqueness (retries on collision).
+ */
+const setReferralCode = async (userId, referralCode) => {
+    const [updatedCount] = await User.update(
+        { referral_code: referralCode },
+        { where: { id: userId } }
+    );
+    return updatedCount;
+};
+
 const getUserCompanyRole = async (userId, companyId, roleId) => {
     const rows = await sequelize.query(
         `SELECT cur.role_id, cur.company_id, crm.role_name, crm.role_code
@@ -502,6 +524,8 @@ module.exports = {
     getUserKycDocs,
     searchUsers,
     getUserById,
+    findByReferralCode,
+    setReferralCode,
     getUserCompanyRole,
     getUserCompanyRoleByCode,
     getUserProfileFieldsConfig,

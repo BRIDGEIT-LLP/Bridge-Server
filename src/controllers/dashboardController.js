@@ -47,14 +47,14 @@ const getUserDashboard = async (req, res) => {
  * req.userId / req.roleId / req.role are extracted from the JWT payload.
  *
  * Returns the S10 Home screen widget set: top introductions, requests for
- * you, active deal rooms, the monthly connection-request counter, and a
- * dummy Vouch payload.
+ * you, active deal rooms, the monthly connection-request counter, and the
+ * Vouch/referral widget data.
  */
 const getUserDashboardHome = async (req, res) => {
     try {
-        const { userId, roleId, role } = req;
+        const { userId, roleId, role, companyId } = req;
 
-        const result = await dashboardService.getUserDashboardHome({ userId, roleId, role });
+        const result = await dashboardService.getUserDashboardHome({ userId, roleId, role, companyId });
         if (!result.success) {
             return HttpResponse.error(res, {
                 message: result.message,

@@ -38,6 +38,22 @@ module.exports = (sequelize) => {
             allowNull: false
         },
 
+        // Current price (excl. GST). Billing cycle is implied by validity_days (30 vs 365),
+        // so only one of these two is ever charged for a given plan row.
+        price_monthly: {
+            type: DataTypes.DECIMAL(10, 2),
+            allowNull: true
+        },
+        price_yearly: {
+            type: DataTypes.DECIMAL(10, 2),
+            allowNull: true
+        },
+        gst_percent: {
+            type: DataTypes.DECIMAL(5, 2),
+            allowNull: false,
+            defaultValue: 18.00
+        },
+
         is_active: {
             type: DataTypes.BOOLEAN,
             allowNull: false,
@@ -92,8 +108,15 @@ module.exports = (sequelize) => {
             as: 'subscriptions'
         });
 
-        // Note: SubscriptionPlanPriceHistory and SubscriptionPaymentTransaction
-        // associations will be added here when payment gateway is integrated.
+        SubscriptionPlan.hasMany(models.SubscriptionPlanPriceHistory, {
+            foreignKey: 'plan_id',
+            as: 'price_history'
+        });
+
+        SubscriptionPlan.hasMany(models.SubscriptionPaymentTransaction, {
+            foreignKey: 'plan_id',
+            as: 'payment_transactions'
+        });
 
     };
 

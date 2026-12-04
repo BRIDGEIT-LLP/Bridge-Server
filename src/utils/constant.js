@@ -443,7 +443,15 @@ const PERMISSIONS = {
     SUBSCRIPTION: {
         VIEW_PLANS: 'SUBSCRIPTION.VIEW_PLANS',
         SELECT_PLAN: 'SUBSCRIPTION.SELECT_PLAN',
-        VIEW_MY_SUBSCRIPTION: 'SUBSCRIPTION.VIEW_MY_SUBSCRIPTION'
+        VIEW_MY_SUBSCRIPTION: 'SUBSCRIPTION.VIEW_MY_SUBSCRIPTION',
+        VIEW_INVOICES: 'SUBSCRIPTION.VIEW_INVOICES',
+        CANCEL_SUBSCRIPTION: 'SUBSCRIPTION.CANCEL_SUBSCRIPTION',
+        VIEW_REFERRAL: 'SUBSCRIPTION.VIEW_REFERRAL',
+        LOG_PAYWALL_PROMPT: 'SUBSCRIPTION.LOG_PAYWALL_PROMPT'
+    },
+    NOTIFICATION: {
+        VIEW: 'NOTIFICATION.VIEW',
+        MARK_READ: 'NOTIFICATION.MARK_READ'
     },
     CONNECTION: {
         SEND_REQUEST: 'CONNECTION.SEND_REQUEST',
@@ -506,6 +514,13 @@ const PERMISSIONS = {
         SUSPENSION_ACTION: 'ADMIN_USER.SUSPENSION_ACTION',
         SWITCH_ROLE_ACTION: 'ADMIN_USER.SWITCH_ROLE_ACTION',
         SWITCHED_ROLE_LIST: 'ADMIN_USER.SWITCHED_ROLE_LIST'
+    },
+    ADMIN_SUBSCRIPTION: {
+        LIST: 'ADMIN_SUBSCRIPTION.LIST',
+        VIEW_REVENUE: 'ADMIN_SUBSCRIPTION.VIEW_REVENUE',
+        ACTIVATE: 'ADMIN_SUBSCRIPTION.ACTIVATE',
+        EXTEND_TRIAL: 'ADMIN_SUBSCRIPTION.EXTEND_TRIAL',
+        MANAGE_REFERRAL_CREDIT: 'ADMIN_SUBSCRIPTION.MANAGE_REFERRAL_CREDIT'
     },
     ADMIN_KYC: {
         DOCUMENT_ACTION: 'ADMIN_KYC.DOCUMENT_ACTION',
@@ -926,6 +941,79 @@ const SUBSCRIPTION_PLAN_MESSAGES = {
     SUBSCRIPTION_FETCH_FAILED: 'Error encountered while fetching subscription details'
 };
 
+// How many days a referral credit extends the referrer's subscription by
+// (FRD §3.7's "your next month is free") — shared by the automatic
+// subscriptionService.applyReferralCreditIfEligible path and the admin
+// adminSubscriptionService.forceApplyReferralCredit path, so the two can't
+// silently drift apart.
+const SUBSCRIPTION_CONFIG = {
+    REFERRAL_FREE_DAYS: 30,
+    GRACE_PERIOD_HOURS: 48,
+    // Fallback used only if the configured trial-days value is missing/invalid —
+    // matches the existing free-tier trial default (TRIAL_DAYS_LIMITS.FREE).
+    DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE
+};
+
+const SUBSCRIPTION_PAYMENT_MESSAGES = {
+    KYC_NOT_APPROVED: 'KYC verification must be approved before purchasing a Premium Membership',
+    PLAN_PRICE_NOT_CONFIGURED: 'Selected plan does not have a price configured for this billing cycle',
+    ORDER_CREATE_SUCCESS: 'Payment order created successfully',
+    ORDER_CREATE_FAILED: 'Error encountered while creating the payment order',
+    GATEWAY_UNREACHABLE: 'Unable to reach the payment gateway. Please try again in a moment.',
+    VERIFY_FIELDS_REQUIRED: 'razorpay_order_id, razorpay_payment_id and razorpay_signature are all required',
+    TRANSACTION_NOT_FOUND: 'No pending payment found for this order',
+    SIGNATURE_INVALID: 'Payment signature verification failed',
+    PAYMENT_VERIFY_SUCCESS: 'Payment verified and subscription activated successfully',
+    PAYMENT_VERIFY_FAILED: 'Error encountered while verifying the payment',
+    INVOICES_FETCH_SUCCESS: 'Payment history fetched successfully',
+    INVOICES_FETCH_FAILED: 'Error encountered while fetching payment history',
+    NO_ACTIVE_SUBSCRIPTION_TO_CANCEL: 'No active subscription found to cancel',
+    ALREADY_CANCELLED: 'This subscription is already set to cancel at the end of the current period',
+    CANCEL_SUCCESS: 'Your membership will not renew after the current period ends',
+    CANCEL_FAILED: 'Error encountered while cancelling the subscription',
+    WEBHOOK_SIGNATURE_INVALID: 'Webhook signature verification failed',
+    WEBHOOK_PROCESSED: 'Webhook processed',
+    WEBHOOK_DUPLICATE: 'Duplicate webhook delivery ignored',
+    WEBHOOK_PROCESSING_FAILED: 'Error encountered while processing webhook',
+    REFERRAL_FETCH_SUCCESS: 'Referral details fetched successfully',
+    REFERRAL_FETCH_FAILED: 'Error encountered while fetching referral details',
+    PAYWALL_PROMPT_LOGGED: 'Paywall prompt logged',
+    PAYWALL_PROMPT_LOG_FAILED: 'Error encountered while logging the paywall prompt'
+};
+
+const ADMIN_SUBSCRIPTION_MESSAGES = {
+    LIST_SUCCESS: 'Subscriptions fetched successfully',
+    LIST_FAILED: 'Error encountered while fetching subscriptions',
+    REVENUE_SUCCESS: 'Revenue summary fetched successfully',
+    REVENUE_FAILED: 'Error encountered while fetching revenue summary',
+    REASON_REQUIRED: 'A reason is required for this action',
+    USER_ID_REQUIRED: 'userId is required',
+    PLAN_ID_REQUIRED: 'planId is required',
+    PLAN_NOT_FOUND: 'Subscription plan not found or is no longer available',
+    DAYS_REQUIRED: 'days must be a positive number',
+    USER_NOT_FOUND: 'User not found',
+    USER_ALREADY_ACTIVE: 'This user already has an active, grace or suspended membership — extend or renew it instead of starting a new trial',
+    ACTIVATE_SUCCESS: 'Subscription activated successfully',
+    ACTIVATE_FAILED: 'Error encountered while activating the subscription',
+    EXTEND_TRIAL_SUCCESS: 'Trial extended successfully',
+    EXTEND_TRIAL_FAILED: 'Error encountered while extending the trial',
+    REFERRAL_CREDIT_LIST_SUCCESS: 'Referral credits fetched successfully',
+    REFERRAL_CREDIT_LIST_FAILED: 'Error encountered while fetching referral credits',
+    REFERRAL_CREDIT_NOT_FOUND: 'Referral credit not found',
+    REFERRAL_CREDIT_ALREADY_APPLIED: 'This referral credit has already been applied',
+    REFERRER_HAS_NO_ACTIVE_SUBSCRIPTION: 'The referrer has no active subscription to credit',
+    REFERRAL_CREDIT_FORCE_APPLY_SUCCESS: 'Referral credit applied successfully',
+    REFERRAL_CREDIT_FORCE_APPLY_FAILED: 'Error encountered while applying the referral credit'
+};
+
+const NOTIFICATION_MESSAGES = {
+    FETCH_SUCCESS: 'Notifications fetched successfully',
+    FETCH_FAILED: 'Error encountered while fetching notifications',
+    NOT_FOUND: 'Notification not found',
+    MARK_READ_SUCCESS: 'Notification marked as read',
+    MARK_READ_FAILED: 'Error encountered while updating the notification'
+};
+
 const DATA_TYPES = {
     STRING: 'string',
     INTEGER: 'integer',
@@ -968,7 +1056,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, USER_ROLES_CODE, ADMIN_ROLES_CODE,
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
     DEAL_ROOM_TERM_SHEET_MESSAGES, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
-    SUBSCRIPTION_PLAN_MESSAGES,
+    SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG, NOTIFICATION_MESSAGES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,
     ADMIN_PROFILE_MESSAGES, ROLE_SWITCH_MESSAGES, ADMIN_USER_DETAIL_MESSAGES, LOGIN_LOCKOUT_LIMITS,
