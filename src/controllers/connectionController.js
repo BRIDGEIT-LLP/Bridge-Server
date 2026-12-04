@@ -10,6 +10,13 @@ const sendConnectionRequest = async (req, res, next) => {
         const { recipientUserId, recipientRoleId, recipientCompanyId, personalMessage, bussinessIntent, expectedDealSize, productServiceDetails, matchRationale, matchPercentage } = req.body;
         const { userId, roleId, companyId, role } = req;
 
+        // 0. Grace/suspended membership lock (FRD §3.4/§3.9) — read access stays,
+        // but new connection requests are blocked until renewal.
+        const writeRestriction = await subscriptionService.checkWriteRestriction({ userId, companyId });
+        if (writeRestriction.restricted) {
+            return HttpResponse.error(res, { message: writeRestriction.message, statusCode: 403 });
+        }
+
         // 1. Find whether user has an active subscription
         const subscriptionResult = await subscriptionService.findActivePrememiumSubscription(companyId, userId);
         if (!subscriptionResult.success) {

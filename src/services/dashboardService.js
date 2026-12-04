@@ -5,6 +5,7 @@ const matchingService = require('../matching/matchingService');
 const connectionService = require('./connectionService');
 const dealRoomService = require('./dealRoomService');
 const adminConfigService = require('./adminConfigService');
+const subscriptionService = require('./subscriptionService');
 const userRepository = require('../repositories/userRepository');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -31,19 +32,28 @@ const TOP_INTRODUCTIONS_LIMIT = 3;
 const REQUESTS_FOR_YOU_LIMIT = 5;
 const DEAL_ROOMS_PANEL_LIMIT = 5;
 
-// Vouch/Referral has no backing model yet (per product decision) — this returns
-// static placeholder data so the Home widget has something to render until the
-// real referral feature (FRD §3.7) is built.
-const getDummyVouchData = () => ({
-    vouchCode: 'BRIDGE-VOUCH-DEMO',
-    totalVouched: 4,
-    pendingInvites: 2,
-    freeMonthsEarned: 1,
-    recentVouches: [
-        { name: 'Aditi Rao', organizationName: 'Northwind Foods', status: 'Joined' },
-        { name: 'Rahul Mehta', organizationName: 'Orbit Logistics', status: 'Invited' },
-    ],
-});
+// Real referral data (FRD §3.7, Phase 7) — subscriptionService.getReferralOverview
+// is the single source of truth (also backs GET /subscriptions/referral on the
+// Membership screen); this just reshapes it for the Home widget's dummy-data
+// shape so VouchWidget.tsx didn't need to change.
+const getVouchData = async (userId, companyId) => {
+    const result = await subscriptionService.getReferralOverview({ userId, companyId });
+    if (!result.success) {
+        return { vouchCode: '', totalVouched: 0, pendingInvites: 0, freeMonthsEarned: 0, recentVouches: [] };
+    }
+    const { referral_code, referred } = result.data;
+    return {
+        vouchCode: referral_code,
+        totalVouched: referred.length,
+        pendingInvites: referred.filter((r) => r.status === 'pending').length,
+        freeMonthsEarned: referred.filter((r) => r.status === 'applied').length,
+        recentVouches: referred.slice(0, 2).map((r) => ({
+            name: r.name,
+            organizationName: r.organization_name,
+            status: r.status === 'applied' ? 'Joined' : 'Invited',
+        })),
+    };
+};
 
 // ─── User Dashboard ───────────────────────────────────────────────────────────
 
@@ -113,7 +123,7 @@ const getUserDashboard = async ({ userId }) => {
 // firing three+ parallel requests and re-deriving business rules (billing
 // window, request caps) itself.
 
-const getUserDashboardHome = async ({ userId, roleId, role }) => {
+const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
     try {
         const [matchesResult, receivedResult, dealRoomsResult] = await Promise.all([
             matchingService.getMatches(userId, role)
@@ -161,8 +171,10 @@ const getUserDashboardHome = async ({ userId, roleId, role }) => {
                     hasActiveSubscription,
                     trialDaysRemaining,
                 },
-                // Dummy data — no Vouch/Referral model exists yet.
-                vouch: getDummyVouchData(),
+                vouch: await getVouchData(userId, companyId).catch((err) => {
+                    errorLogger.error(err);
+                    return { vouchCode: '', totalVouched: 0, pendingInvites: 0, freeMonthsEarned: 0, recentVouches: [] };
+                }),
             },
             statusCode: 200,
         });

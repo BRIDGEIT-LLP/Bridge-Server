@@ -12,6 +12,7 @@ const { errorLogger } = require('../configs/logger');
 const dealRoomTermSheetRepository = require('../repositories/dealRoomTermSheetRepository');
 const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
+const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { DEAL_ROOM_STATUS, DEAL_ROOM_STAGES, DEAL_ROOM_TERM_SHEET_MESSAGES, USER_ROLES_CODE } = require('../utils/constant');
 const { validateTermSheetPayload } = require('../validations/dealRoomTermSheetValidation');
@@ -70,6 +71,11 @@ const updateTermSheet = async ({ dealRoomId, userId, ...formFields }) => {
         // becomes read-only for both parties.
         if (dealRoom.stage !== DEAL_ROOM_STAGES.NEGOTIATION) {
             return ServiceResponse.error({ message: DEAL_ROOM_TERM_SHEET_MESSAGES.NOT_NEGOTIATION_STAGE, statusCode: 400 });
+        }
+
+        const writeRestriction = await checkDealRoomWriteRestriction(dealRoom, userId);
+        if (writeRestriction.restricted) {
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
         }
 
         const latest = await dealRoomTermSheetRepository.findLatestByDealRoomId(dealRoomId);

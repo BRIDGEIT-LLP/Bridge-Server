@@ -4,6 +4,7 @@ const kycInfoRepository = require('../repositories/kycInfoRepository');
 const companyRepository = require('../repositories/companyRepository');
 const userLimitConfigRepository = require('../repositories/userLimitConfigRepository');
 const adminConfigService = require('./adminConfigService');
+const subscriptionService = require('./subscriptionService');
 const emailBlockService = require('./emailBlockService');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -544,6 +545,16 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
                 adminId,
                 { transaction }
             );
+
+            // Discovery trial subscription (FRD §3.5/§5.1) — same transaction, so a
+            // failed insert rolls the whole approval back rather than leaving a
+            // KYC-approved company with no trial access.
+            await subscriptionService.createTrialOnApproval({
+                userId,
+                companyId,
+                trialDays: allowedFreeTrialDays,
+                transaction
+            });
         }
 
         await transaction.commit();

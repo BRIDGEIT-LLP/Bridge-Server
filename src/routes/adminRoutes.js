@@ -11,6 +11,7 @@ const adminSessionController = require('../controllers/adminSessionController');
 const dashboardController = require('../controllers/dashboardController');
 const faqController = require('../controllers/faqController');
 const adminManagementRoutes = require('./adminManagementRoutes');
+const adminSubscriptionRoutes = require('./adminSubscriptionRoutes');
 const { PERMISSIONS } = require('../utils/constant');
 
 // ─── Validation Schemas ────────────────────────────────────────────────────────
@@ -159,5 +160,6 @@ router.get('/matching-engine/stats', adminMiddleware, adminController.getMatchin
 // ─── Super Admin — Admin Management ──────────────────────────────────────────
 
 router.use('/management', adminManagementRoutes);
+router.use('/subscriptions', adminSubscriptionRoutes);
 
 module.exports = router;

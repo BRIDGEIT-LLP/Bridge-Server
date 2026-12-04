@@ -51,11 +51,44 @@ module.exports = (sequelize) => {
         },
 
         // 'pending' kept for compatibility with findActivePrememiumSubscription
-        // in the connection service. Our new flow sets status directly to 'active'.
+        // in the connection service. 'trial'/'grace'/'suspended' back the Razorpay
+        // payment-failure state machine (FRD §3.4/§3.9).
         status: {
-            type: DataTypes.ENUM('pending', 'active', 'expired', 'cancelled'),
+            type: DataTypes.ENUM('pending', 'trial', 'active', 'grace', 'suspended', 'expired', 'cancelled'),
             allowNull: false,
             defaultValue: 'active'
+        },
+
+        billing_cycle: {
+            type: DataTypes.ENUM('monthly', 'yearly'),
+            allowNull: false,
+            defaultValue: 'monthly'
+        },
+
+        auto_renew: {
+            type: DataTypes.BOOLEAN,
+            allowNull: false,
+            defaultValue: true
+        },
+
+        // User hit "Cancel membership" — stays active until end_date, then does not renew.
+        cancel_at_period_end: {
+            type: DataTypes.BOOLEAN,
+            allowNull: false,
+            defaultValue: false
+        },
+
+        // Consecutive failed renewal charges for the current cycle; reset to 0 on success.
+        failed_attempt_count: {
+            type: DataTypes.INTEGER,
+            allowNull: false,
+            defaultValue: 0
+        },
+
+        // Set on the 2nd failure (now + 48h); cleared on success or final suspension.
+        grace_period_ends_at: {
+            type: DataTypes.DATE,
+            allowNull: true
         },
 
         created_at: {
@@ -116,8 +149,10 @@ module.exports = (sequelize) => {
             as: 'plan'
         });
 
-        // Note: SubscriptionPaymentTransaction association will be added here
-        // when payment gateway is integrated.
+        UserSubscription.hasMany(models.SubscriptionPaymentTransaction, {
+            foreignKey: 'user_subscription_id',
+            as: 'payment_transactions'
+        });
 
     };
 
