@@ -989,7 +989,7 @@ const ADMIN_SUBSCRIPTION_MESSAGES = {
     PLAN_NOT_FOUND: 'Subscription plan not found or is no longer available',
     DAYS_REQUIRED: 'days must be a positive number',
     USER_NOT_FOUND: 'User not found',
-    USER_ALREADY_ACTIVE: 'This user already has an active or trial subscription — extend or renew it instead of starting a new trial',
+    USER_ALREADY_ACTIVE: 'This user already has an active, grace or suspended membership — extend or renew it instead of starting a new trial',
     ACTIVATE_SUCCESS: 'Subscription activated successfully',
     ACTIVATE_FAILED: 'Error encountered while activating the subscription',
     EXTEND_TRIAL_SUCCESS: 'Trial extended successfully',

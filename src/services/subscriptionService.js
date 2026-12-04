@@ -576,15 +576,20 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         // 'success' too specifically so this can be detected and answered
         // idempotently, instead of 404ing a payment that actually went through.
         if (paymentTransaction.status === 'success') {
+            // Defensive null-check — the row is already committed success at this
+            // point, so a payment did go through; a null read here (a stray
+            // concurrent delete, in practice near-impossible) must still answer
+            // 200, not throw and have the outer catch report "payment failed" on
+            // a payment that demonstrably succeeded.
             const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
             return ServiceResponse.success({
                 message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
                 data: {
-                    subscription_id: activatedSubscription.id,
-                    status: activatedSubscription.status,
-                    billing_cycle: activatedSubscription.billing_cycle,
-                    start_date: format(activatedSubscription.start_date, 'dd MMM yyyy'),
-                    end_date: format(activatedSubscription.end_date, 'dd MMM yyyy'),
+                    subscription_id: paymentTransaction.user_subscription_id,
+                    status: activatedSubscription?.status ?? 'active',
+                    billing_cycle: activatedSubscription?.billing_cycle ?? null,
+                    start_date: activatedSubscription ? format(activatedSubscription.start_date, 'dd MMM yyyy') : null,
+                    end_date: activatedSubscription ? format(activatedSubscription.end_date, 'dd MMM yyyy') : null,
                     transaction_id: paymentTransaction.id,
                     gateway_payment_id: paymentTransaction.gateway_payment_id
                 },
@@ -957,6 +962,18 @@ const handleRazorpayWebhook = async ({ rawBody, signature }) => {
             // uncaught throw (which would still reject the request, but as an
             // opaque 500 rather than a deliberate "misconfigured" signal).
             errorLogger.error(new Error('RAZORPAY_WEBHOOK_SECRET is not configured'));
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_SIGNATURE_INVALID,
+                statusCode: 400
+            });
+        }
+
+        // express.raw() only gives a Buffer for a matching content-type; an empty
+        // body or the wrong content-type otherwise leaves this as the default `{}`
+        // from the regular json() parser, which createHmac.update would throw on
+        // (an object, not a string/Buffer) — treated the same as a bad signature
+        // (400) rather than an uncaught throw surfacing as a 500.
+        if (!Buffer.isBuffer(rawBody)) {
             return ServiceResponse.error({
                 message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_SIGNATURE_INVALID,
                 statusCode: 400

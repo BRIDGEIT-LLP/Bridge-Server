@@ -13,10 +13,14 @@ const createTransaction = async (transactionData, { transaction } = {}) => {
 /**
  * Finds this gateway order's transaction, scoped to the requesting
  * user+company so one user cannot verify another user's payment. Matches
- * 'success' as well as 'pending' — if the Razorpay webhook already won the
- * race and activated this order before the browser's own verify call
- * landed, the caller needs to find it too (to answer idempotently) rather
- * than 404 on a payment that actually succeeded.
+ * 'success' (the webhook may have already won the race and activated this
+ * order before the browser's own verify call landed — the caller needs to
+ * find it too, to answer idempotently rather than 404 on a payment that
+ * actually succeeded) and 'failed' too — Razorpay allows several payment
+ * attempts against the same order, so a first attempt that failed (and was
+ * marked 'failed' by either a bad signature or a payment.failed webhook)
+ * must still be found and re-verified when the user's retry on that same
+ * order succeeds; excluding 'failed' here would 404 that legitimate retry.
  */
 const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) => {
     return await SubscriptionPaymentTransaction.findOne({
@@ -24,7 +28,7 @@ const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) =>
             gateway_order_id: gatewayOrderId,
             user_id: userId,
             company_id: companyId,
-            status: { [Op.in]: ['pending', 'success'] },
+            status: { [Op.in]: ['pending', 'failed', 'success'] },
             is_deleted: false
         }
     });

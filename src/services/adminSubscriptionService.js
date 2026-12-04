@@ -191,11 +191,13 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
         }
 
         // Refuse rather than staple a second, overlapping row onto a user who
-        // is already a paying (or grace/suspended-but-was-paying) member —
-        // findTrialSubscription alone wouldn't catch this, since none of
-        // those statuses is 'trial'.
-        const existingActive = await subscriptionRepository.findActiveOrGraceSubscription(userId, companyId);
-        if (existingActive) {
+        // already has a live subscription in any non-trial state — findCurrentSubscription
+        // covers active/trial/grace/suspended; findActiveOrGraceSubscription alone (an
+        // earlier version of this check) missed 'suspended', which would have let a
+        // suspended user get a trial row stapled on top while their write lock stayed in
+        // place from the still-present suspended row.
+        const current = await subscriptionRepository.findCurrentSubscription(userId, companyId);
+        if (current && current.status !== 'trial') {
             await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.USER_ALREADY_ACTIVE, statusCode: 400 });
         }
