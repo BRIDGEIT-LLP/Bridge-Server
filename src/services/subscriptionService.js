@@ -18,7 +18,20 @@ const subscriptoinRepository = require('../repositories/subscriptoinRepository')
 const { errorLogger } = require('../configs/logger');
 const { razorpayClient, razorpayWebhookSecret } = require('../configs/razorpay');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, KYC_STATUS } = require('../utils/constant');
+const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, SUBSCRIPTION_CONFIG, KYC_STATUS } = require('../utils/constant');
+
+/**
+ * Constant-time signature comparison — a plain `!==` on two hex digests leaks
+ * timing information proportional to how many leading characters match,
+ * which is the textbook reason HMAC signature checks use
+ * `crypto.timingSafeEqual` instead of string equality. Guards the length
+ * check first since `timingSafeEqual` throws (rather than returning false)
+ * when the two buffers differ in length.
+ */
+const safeCompareSignatures = (expectedHex, providedHex) => {
+    if (typeof providedHex !== 'string' || expectedHex.length !== providedHex.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(expectedHex), Buffer.from(providedHex));
+};
 
 /**
  * Fetch all active subscription plans.
@@ -30,28 +43,37 @@ const getPlans = async () => {
         const plans = await subscriptionPlanRepository.getActivePlans();
 
         const today = new Date();
-        const data = plans.map((plan) => {
-            const billingCycle = plan.plan_code === 'YEARLY' ? 'yearly' : 'monthly';
-            const baseAmount = Number(billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly);
-            const gstPercent = Number(plan.gst_percent);
-            const gstAmount = Math.round(baseAmount * (gstPercent / 100) * 100) / 100;
-            const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100;
+        const data = plans
+            // A plan with no price configured for its own billing cycle isn't
+            // purchasable (createCheckoutOrder already rejects it with
+            // PLAN_PRICE_NOT_CONFIGURED) — Number(null) is 0, so without this
+            // filter it would silently render as a free "₹0" plan here instead.
+            .filter((plan) => {
+                const price = plan.plan_code === 'YEARLY' ? plan.price_yearly : plan.price_monthly;
+                return price !== null && price !== undefined;
+            })
+            .map((plan) => {
+                const billingCycle = plan.plan_code === 'YEARLY' ? 'yearly' : 'monthly';
+                const baseAmount = Number(billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly);
+                const gstPercent = Number(plan.gst_percent);
+                const gstAmount = Math.round(baseAmount * (gstPercent / 100) * 100) / 100;
+                const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100;
 
-            return {
-                id: plan.id,
-                plan_name: plan.plan_name,
-                plan_code: plan.plan_code,
-                billing_cycle: billingCycle,
-                plan_benefits: plan.plan_benefits,
-                validity_days: plan.validity_days,
-                base_amount: baseAmount,
-                gst_percent: gstPercent,
-                gst_amount: gstAmount,
-                total_amount: totalAmount,
-                // Preview: "if the user subscribes today, valid until …"
-                valid_till_preview: format(addDays(today, plan.validity_days), 'dd MMM yyyy')
-            };
-        });
+                return {
+                    id: plan.id,
+                    plan_name: plan.plan_name,
+                    plan_code: plan.plan_code,
+                    billing_cycle: billingCycle,
+                    plan_benefits: plan.plan_benefits,
+                    validity_days: plan.validity_days,
+                    base_amount: baseAmount,
+                    gst_percent: gstPercent,
+                    gst_amount: gstAmount,
+                    total_amount: totalAmount,
+                    // Preview: "if the user subscribes today, valid until …"
+                    valid_till_preview: format(addDays(today, plan.validity_days), 'dd MMM yyyy')
+                };
+            });
 
         return ServiceResponse.success({
             message: SUBSCRIPTION_PLAN_MESSAGES.PLANS_FETCH_SUCCESS,
@@ -74,12 +96,21 @@ const getPlans = async () => {
  * - Calculates start_date (today) and end_date (today + validity_days) using date-fns.
  * - All writes happen inside a single transaction.
  */
-const selectPlan = async ({ planId, userId, companyId }) => {
-    const transaction = await sequelize.transaction();
+/**
+ * `externalTransaction` lets a caller (admin "Activate" — see
+ * adminSubscriptionService.activateSubscription) fold this into its own
+ * transaction, so the subscription write and that caller's audit-log row
+ * commit or roll back together, rather than this committing on its own and
+ * leaving an unaudited activation if the audit insert fails afterward. When
+ * omitted, behaves exactly as before: owns and commits its own transaction.
+ */
+const selectPlan = async ({ planId, userId, companyId }, { transaction: externalTransaction } = {}) => {
+    const transaction = externalTransaction ?? await sequelize.transaction();
+    const ownsTransaction = !externalTransaction;
     try {
         const plan = await subscriptionPlanRepository.getPlanById(planId);
         if (!plan) {
-            await transaction.rollback();
+            if (ownsTransaction) await transaction.rollback();
             return ServiceResponse.error({
                 message: SUBSCRIPTION_PLAN_MESSAGES.PLAN_NOT_FOUND,
                 statusCode: 404
@@ -106,7 +137,7 @@ const selectPlan = async ({ planId, userId, companyId }) => {
             { transaction }
         );
 
-        await transaction.commit();
+        if (ownsTransaction) await transaction.commit();
 
         return ServiceResponse.success({
             message: SUBSCRIPTION_PLAN_MESSAGES.PLAN_SELECT_SUCCESS,
@@ -120,7 +151,7 @@ const selectPlan = async ({ planId, userId, companyId }) => {
             statusCode: 201
         });
     } catch (error) {
-        await transaction.rollback();
+        if (ownsTransaction) await transaction.rollback();
         errorLogger.error(error);
         return ServiceResponse.error({
             message: SUBSCRIPTION_PLAN_MESSAGES.PLAN_SELECT_FAILED,
@@ -195,8 +226,6 @@ const findActivePrememiumSubscription = async (companyId, userId) => {
         });
     }
 };
-
-const REFERRAL_FREE_DAYS = 30;
 
 /**
  * Lazily generates+persists a stable referral code the first time it's
@@ -284,10 +313,17 @@ const redeemReferralCodeIfEligible = async ({ referralCode, referredUserId, refe
 /**
  * If this was the referred user's first-ever successful payment, applies
  * their pending referral credit: extends the referrer's current active
- * subscription by REFERRAL_FREE_DAYS and marks the credit 'applied'. Guarded
- * against double-crediting by markApplied's own status='pending' WHERE
- * clause (an already-applied row is a no-op) and by only running this at
- * all when countSuccessfulByUser === 1.
+ * subscription by REFERRAL_FREE_DAYS and marks the credit 'applied'.
+ *
+ * `verifyCheckoutPayment` and the webhook's `activateTransactionFromWebhook`
+ * both call this after a successful payment, and can race each other for
+ * the same payment. `markApplied`'s conditional `WHERE status='pending'`
+ * update is the atomic claim: whichever caller's UPDATE actually flips a row
+ * wins (returns a truthy count), and only that caller proceeds to extend the
+ * referrer's subscription and notify them. The loser sees 0 rows affected
+ * and returns — without this check-before-act ordering, both callers would
+ * see `status==='pending'` from their own prior read and both would extend
+ * the referrer's end_date, crediting them twice for one payment.
  */
 const applyReferralCreditIfEligible = async (referredUserId) => {
     const successfulCount = await subscriptionPaymentTransactionRepository.countSuccessfulByUser(referredUserId);
@@ -299,8 +335,10 @@ const applyReferralCreditIfEligible = async (referredUserId) => {
     const referrerSubscription = await subscriptionRepository.getActiveSubscription(credit.referrer_user_id, credit.referrer_company_id);
     if (!referrerSubscription) return; // Referrer has no active cycle to extend — nothing to credit yet.
 
-    await subscriptionRepository.extendEndDate(referrerSubscription.id, REFERRAL_FREE_DAYS);
-    await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id);
+    const claimed = await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id);
+    if (!claimed) return; // Lost the race to another concurrent call for the same credit.
+
+    await subscriptionRepository.extendEndDate(referrerSubscription.id, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS);
 
     await notificationService.notifyUser({
         userId: credit.referrer_user_id,
@@ -402,10 +440,17 @@ const createCheckoutOrder = async ({ planId, userId, companyId, referralCode }) 
 
         let razorpayOrder;
         try {
+            // Razorpay caps `receipt` at 40 characters — a bare `sub_<uuid>_<timestamp>`
+            // runs to ~54 and risks rejection in live mode (test mode didn't enforce
+            // this when checked, but it's documented behavior, not something to rely
+            // on). The actual user/company linkage lives in `notes` below and in our
+            // own DB row, so this just needs to be short and good enough for a
+            // merchant-facing reference, not a lookup key.
+            const receipt = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
             razorpayOrder = await razorpayClient.orders.create({
                 amount: amountInPaise,
                 currency: 'INR',
-                receipt: `sub_${userId}_${Date.now()}`,
+                receipt,
                 notes: { plan_id: String(plan.id), user_id: userId, company_id: companyId }
             });
         } catch (gatewayError) {
@@ -512,7 +557,7 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
             .update(`${razorpayOrderId}|${razorpayPaymentId}`)
             .digest('hex');
 
-        if (expectedSignature !== razorpaySignature) {
+        if (!safeCompareSignatures(expectedSignature, razorpaySignature)) {
             await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
                 failureReason: 'Signature verification failed',
                 updatedById: userId
@@ -749,9 +794,11 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
         data: { transaction_id: paymentTransaction.id }
     });
 
-    // A first-time purchase failing has no existing active cycle to escalate —
-    // nothing more to do than the failure notification above.
-    const currentSubscription = await subscriptionRepository.getActiveSubscription(
+    // A first-time purchase failing has no existing active/grace cycle to escalate —
+    // nothing more to do than the failure notification above. Checks 'grace' too
+    // (not just 'active') so a 3rd+ consecutive failure against an already-grace
+    // subscription still escalates, instead of being invisible to this lookup.
+    const currentSubscription = await subscriptionRepository.findActiveOrGraceSubscription(
         paymentTransaction.user_id,
         paymentTransaction.company_id
     );
@@ -760,7 +807,7 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
     const newFailedCount = await subscriptionRepository.incrementFailedAttempt(currentSubscription.id, paymentTransaction.user_id);
 
     if (newFailedCount >= 2) {
-        const graceEndsAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+        const graceEndsAt = new Date(Date.now() + SUBSCRIPTION_CONFIG.GRACE_PERIOD_HOURS * 60 * 60 * 1000);
         await subscriptionRepository.setGracePeriod(currentSubscription.id, graceEndsAt, paymentTransaction.user_id);
 
         await notificationService.notifyUser({
@@ -827,9 +874,20 @@ const processRazorpayEvent = async (eventType, payload) => {
  */
 const handleRazorpayWebhook = async ({ rawBody, signature }) => {
     try {
+        if (!razorpayWebhookSecret) {
+            // Fail closed with a clear cause, instead of relying on createHmac's
+            // uncaught throw (which would still reject the request, but as an
+            // opaque 500 rather than a deliberate "misconfigured" signal).
+            errorLogger.error(new Error('RAZORPAY_WEBHOOK_SECRET is not configured'));
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_SIGNATURE_INVALID,
+                statusCode: 400
+            });
+        }
+
         const expectedSignature = crypto.createHmac('sha256', razorpayWebhookSecret).update(rawBody).digest('hex');
 
-        if (!signature || expectedSignature !== signature) {
+        if (!signature || !safeCompareSignatures(expectedSignature, signature)) {
             return ServiceResponse.error({
                 message: SUBSCRIPTION_PAYMENT_MESSAGES.WEBHOOK_SIGNATURE_INVALID,
                 statusCode: 400

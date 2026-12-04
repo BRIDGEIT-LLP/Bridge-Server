@@ -53,9 +53,14 @@ const activateSubscription = async (req, res) => {
         if (!planId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 400 });
         if (!reason || !reason.trim()) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
 
+        const parsedPlanId = parseInt(planId, 10);
+        if (!Number.isInteger(parsedPlanId) || parsedPlanId <= 0) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 400 });
+        }
+
         const result = await adminSubscriptionService.activateSubscription({
             userId,
-            planId: parseInt(planId, 10),
+            planId: parsedPlanId,
             adminId,
             reason: reason.trim()
         });
@@ -77,13 +82,25 @@ const extendTrial = async (req, res) => {
 
         if (!userId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.USER_ID_REQUIRED, statusCode: 400 });
         if (!planId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 400 });
-        if (!days || Number(days) <= 0) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.DAYS_REQUIRED, statusCode: 400 });
         if (!reason || !reason.trim()) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+
+        const parsedPlanId = parseInt(planId, 10);
+        if (!Number.isInteger(parsedPlanId) || parsedPlanId <= 0) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 400 });
+        }
+
+        // Integer-only and capped at a year. `Number(...)` (not parseInt, which
+        // silently truncates "1.5" to 1) catches fractional/non-numeric input,
+        // and the upper bound stops a typo from granting a decades-long trial.
+        const parsedDays = Number(days);
+        if (!Number.isInteger(parsedDays) || parsedDays <= 0 || parsedDays > 365) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.DAYS_REQUIRED, statusCode: 400 });
+        }
 
         const result = await adminSubscriptionService.extendTrial({
             userId,
-            planId: parseInt(planId, 10),
-            days: parseInt(days, 10),
+            planId: parsedPlanId,
+            days: parsedDays,
             adminId,
             reason: reason.trim()
         });
@@ -119,8 +136,13 @@ const forceApplyReferralCredit = async (req, res) => {
 
         if (!reason || !reason.trim()) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
 
+        const parsedCreditId = parseInt(creditId, 10);
+        if (!Number.isInteger(parsedCreditId) || parsedCreditId <= 0) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_NOT_FOUND, statusCode: 404 });
+        }
+
         const result = await adminSubscriptionService.forceApplyReferralCredit({
-            creditId: parseInt(creditId, 10),
+            creditId: parsedCreditId,
             adminId,
             reason: reason.trim()
         });

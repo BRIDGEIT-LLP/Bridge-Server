@@ -9,6 +9,7 @@ const dealRoomStageRequestLogRepository = require('../repositories/dealRoomStage
 const dealRoomTermSheetRepository = require('../repositories/dealRoomTermSheetRepository');
 const dealRoomB2BConfirmationRepository = require('../repositories/dealRoomB2BConfirmationRepository');
 const dealRoomOfferRepository = require('../repositories/dealRoomOfferRepository');
+const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { DEAL_ROOM_STATUS, DEAL_ROOM_MESSAGES, DEAL_ROOM_STAGES, DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES } = require('../utils/constant');
 
@@ -144,6 +145,12 @@ const requestStageUpdate = async ({ dealRoomId, requestedStage, requestedByUserI
             return ServiceResponse.error({ message: DEAL_ROOM_STAGE_MESSAGES.DEAL_ROOM_CLOSED, statusCode: 400 });
         }
 
+        const writeRestriction = await checkDealRoomWriteRestriction(dealRoom, requestedByUserId);
+        if (writeRestriction.restricted) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
+        }
+
         if (!Object.values(DEAL_ROOM_STAGES).includes(requestedStage)) {
             await transaction.rollback();
             return ServiceResponse.error({ message: DEAL_ROOM_STAGE_MESSAGES.INVALID_STAGE, statusCode: 400 });
@@ -249,6 +256,12 @@ const respondStageUpdate = async ({ dealRoomId, requestId, decision, respondedBy
         if (stageRequest.requested_by_user_id === respondedByUserId) {
             await transaction.rollback();
             return ServiceResponse.error({ message: DEAL_ROOM_STAGE_MESSAGES.CANNOT_RESPOND_OWN_REQUEST, statusCode: 403 });
+        }
+
+        const writeRestriction = await checkDealRoomWriteRestriction(dealRoom, respondedByUserId);
+        if (writeRestriction.restricted) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
         }
 
         // Authoritative check: even if none was pending when the request was created, an

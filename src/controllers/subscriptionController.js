@@ -348,8 +348,13 @@ const logPaywallPrompt = async (req, res) => {
         const companyId = req.companyId;
         const { action } = req.body;
 
-        if (!action) {
+        if (!action || typeof action !== 'string' || !action.trim()) {
             return HttpResponse.error(res, { message: 'action is required', statusCode: 400 });
+        }
+        // Matches the paywall_prompt_log.action column (STRING(100)) — reject
+        // rather than let an oversized value 500 on insert.
+        if (action.length > 100) {
+            return HttpResponse.error(res, { message: 'action must be 100 characters or fewer', statusCode: 400 });
         }
 
         const result = await subscriptionService.logPaywallPrompt({ userId, companyId, action });

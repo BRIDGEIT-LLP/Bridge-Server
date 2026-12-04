@@ -47,7 +47,7 @@ const findCurrentSubscription = async (userId, companyId) => {
         where: {
             user_id: userId,
             company_id: companyId,
-            status: { [Op.in]: ['active', 'grace', 'suspended'] },
+            status: { [Op.in]: ['active', 'trial', 'grace', 'suspended'] },
             is_deleted: false
         },
         order: [['created_at', 'DESC']],
@@ -62,11 +62,16 @@ const findCurrentSubscription = async (userId, companyId) => {
 };
 
 /**
- * Marks any existing active-OR-grace subscriptions for a user+company as
- * 'cancelled' before activating a new one. Includes 'grace' so a renewal
- * that succeeds while the old cycle is already in its grace period still
- * correctly closes that old row out, instead of leaving two rows active.
- * Runs inside the caller's transaction.
+ * Marks any existing active/trial/grace/suspended subscriptions for a
+ * user+company as 'cancelled' before activating a new one. Includes
+ * 'suspended' so a user who renews after being fully locked out still gets
+ * that old row closed out — without this, the old 'suspended' row would
+ * stay behind and findRestrictedSubscription would keep blocking their
+ * writes even though they just paid (the exact bug the code review flagged:
+ * renewal never actually clears the block). Includes 'grace' and 'trial' for
+ * the same reason (a renewal mid-grace, or converting from trial, must
+ * close the old row out too), so there's never more than one non-cancelled
+ * row per user+company after this runs. Runs inside the caller's transaction.
  */
 const cancelActiveSubscriptions = async (userId, companyId, cancelledById, { transaction } = {}) => {
     const [updatedCount] = await UserSubscription.update(
@@ -79,13 +84,33 @@ const cancelActiveSubscriptions = async (userId, companyId, cancelledById, { tra
             where: {
                 user_id: userId,
                 company_id: companyId,
-                status: { [Op.in]: ['active', 'grace'] },
+                status: { [Op.in]: ['active', 'trial', 'grace', 'suspended'] },
                 is_deleted: false
             },
             transaction
         }
     );
     return updatedCount;
+};
+
+/**
+ * The user's current active-OR-grace subscription — used by the webhook
+ * failure path to find the renewal cycle to escalate. Using
+ * getActiveSubscription (status==='active' only) there meant a 3rd+
+ * consecutive failure against a subscription already in 'grace' was
+ * invisible to the escalation check, since it only ever looked for
+ * 'active'. Deliberately excludes 'suspended' — once a subscription is
+ * fully suspended there's nothing left to escalate.
+ */
+const findActiveOrGraceSubscription = async (userId, companyId) => {
+    return await UserSubscription.findOne({
+        where: {
+            user_id: userId,
+            company_id: companyId,
+            status: { [Op.in]: ['active', 'grace'] },
+            is_deleted: false
+        }
+    });
 };
 
 /**
@@ -278,6 +303,34 @@ const suspendSubscription = async (subscriptionId) => {
 };
 
 /**
+ * Every 'active' or 'trial' subscription whose end_date has already passed
+ * with no renewal — the scheduled job flips these to 'expired'. Without
+ * this, a trial (or a cancel_at_period_end=true subscription) keeps
+ * granting access forever past its own end_date, since nothing else ever
+ * revisits a subscription once it's 'active'/'trial'.
+ */
+const findEndedSubscriptions = async () => {
+    return await UserSubscription.findAll({
+        where: {
+            status: { [Op.in]: ['active', 'trial'] },
+            end_date: { [Op.lte]: new Date() },
+            is_deleted: false
+        }
+    });
+};
+
+/**
+ * Flips an ended subscription (past end_date, never renewed) to 'expired'.
+ */
+const expireSubscription = async (subscriptionId) => {
+    const [updatedCount] = await UserSubscription.update(
+        { status: 'expired', updated_at: new Date() },
+        { where: { id: subscriptionId } }
+    );
+    return updatedCount;
+};
+
+/**
  * Active (not already cancelled-at-period-end) subscriptions whose end_date
  * falls on the given calendar day — backs the 3-day/1-day expiry reminders
  * (FRD §3.9). Includes the plan + user for the reminder notification/email.
@@ -322,5 +375,8 @@ module.exports = {
     findSubscriptionsExpiringOn,
     findTrialSubscription,
     listAllSubscriptions,
-    hasAnySubscription
+    hasAnySubscription,
+    findActiveOrGraceSubscription,
+    findEndedSubscriptions,
+    expireSubscription
 };

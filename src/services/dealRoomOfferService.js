@@ -27,6 +27,7 @@ const { errorLogger } = require('../configs/logger');
 const dealRoomOfferRepository = require('../repositories/dealRoomOfferRepository');
 const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
+const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
 const ServiceResponse = require('../utils/ServiceResponse');
 const {
     DEAL_ROOM_STATUS,
@@ -182,7 +183,7 @@ const sendOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
             return ServiceResponse.error({ message: validationError.details.map((d) => d.message), statusCode: 400 });
         }
 
-        const { error, participants } = await loadEligibleDealRoom(dealRoomId, userId);
+        const { error, dealRoom, participants } = await loadEligibleDealRoom(dealRoomId, userId);
         if (error) {
             await transaction.rollback();
             return error;
@@ -191,6 +192,12 @@ const sendOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
         if (participants.investor.userId !== userId) {
             await transaction.rollback();
             return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.FORBIDDEN, statusCode: 403 });
+        }
+
+        const writeRestriction = await checkDealRoomWriteRestriction(dealRoom, userId);
+        if (writeRestriction.restricted) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
         }
 
         const pending = await dealRoomOfferRepository.findPendingByDealRoomId(dealRoomId);
@@ -253,7 +260,7 @@ const respondOffer = async ({ dealRoomId, offerId, decision, userId }) => {
             return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.INVALID_DECISION, statusCode: 400 });
         }
 
-        const { error } = await loadEligibleDealRoom(dealRoomId, userId);
+        const { error, dealRoom } = await loadEligibleDealRoom(dealRoomId, userId);
         if (error) {
             await transaction.rollback();
             return error;
@@ -273,6 +280,12 @@ const respondOffer = async ({ dealRoomId, offerId, decision, userId }) => {
         if (offer.recipient_user_id !== userId) {
             await transaction.rollback();
             return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.CANNOT_RESPOND_OWN_OFFER, statusCode: 403 });
+        }
+
+        const writeRestriction = await checkDealRoomWriteRestriction(dealRoom, userId);
+        if (writeRestriction.restricted) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
         }
 
         const updated = await dealRoomOfferRepository.updateStatus(offerId, {
@@ -304,7 +317,7 @@ const counterOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
             return ServiceResponse.error({ message: validationError.details.map((d) => d.message), statusCode: 400 });
         }
 
-        const { error } = await loadEligibleDealRoom(dealRoomId, userId);
+        const { error, dealRoom } = await loadEligibleDealRoom(dealRoomId, userId);
         if (error) {
             await transaction.rollback();
             return error;
@@ -324,6 +337,12 @@ const counterOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
         if (parentOffer.recipient_user_id !== userId) {
             await transaction.rollback();
             return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.CANNOT_RESPOND_OWN_OFFER, statusCode: 403 });
+        }
+
+        const writeRestriction = await checkDealRoomWriteRestriction(dealRoom, userId);
+        if (writeRestriction.restricted) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
         }
 
         await dealRoomOfferRepository.updateStatus(offerId, {

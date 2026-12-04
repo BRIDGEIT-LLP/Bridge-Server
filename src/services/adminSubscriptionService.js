@@ -1,6 +1,7 @@
 'use strict';
 
 const { addDays, format } = require('date-fns');
+const { sequelize } = require('../models');
 const subscriptionRepository = require('../repositories/subscriptionRepository');
 const subscriptionPlanRepository = require('../repositories/subscriptionPlanRepository');
 const subscriptionPaymentTransactionRepository = require('../repositories/subscriptionPaymentTransactionRepository');
@@ -13,7 +14,7 @@ const userRepository = require('../repositories/userRepository');
 const companyRepository = require('../repositories/companyRepository');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { ADMIN_SUBSCRIPTION_MESSAGES } = require('../utils/constant');
+const { ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG } = require('../utils/constant');
 
 /**
  * The bare plan list (id/name/code) for the Activate/Extend-trial modals'
@@ -118,14 +119,21 @@ const getRevenueSummary = async () => {
  * with the admin's mandatory reason.
  */
 const activateSubscription = async ({ userId, planId, adminId, reason }) => {
+    const transaction = await sequelize.transaction();
     try {
         const companyId = await companyRepository.getDefaultCompanyIdByUserId(userId);
         if (!companyId) {
+            await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.USER_NOT_FOUND, statusCode: 404 });
         }
 
-        const result = await subscriptionService.selectPlan({ planId, userId, companyId });
+        // Shares this transaction with selectPlan (via the external-transaction option)
+        // so the subscription write and the audit row below commit or roll back
+        // together — a failed audit insert can no longer leave an unaudited
+        // free activation behind.
+        const result = await subscriptionService.selectPlan({ planId, userId, companyId }, { transaction });
         if (!result.success) {
+            await transaction.rollback();
             return result;
         }
 
@@ -137,7 +145,9 @@ const activateSubscription = async ({ userId, planId, adminId, reason }) => {
             reason,
             metadata: { plan_id: planId },
             created_by: adminId
-        });
+        }, { transaction });
+
+        await transaction.commit();
 
         await notificationService.notifyUser({
             userId,
@@ -154,6 +164,7 @@ const activateSubscription = async ({ userId, planId, adminId, reason }) => {
             statusCode: 200
         });
     } catch (error) {
+        await transaction.rollback().catch(() => {}); // Already rolled back/committed on some paths above — ignore a redundant call.
         errorLogger.error(error);
         return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.ACTIVATE_FAILED, statusCode: 500 });
     }
@@ -165,14 +176,17 @@ const activateSubscription = async ({ userId, planId, adminId, reason }) => {
  * approval, just admin-triggered here with a mandatory reason logged.
  */
 const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
+    const transaction = await sequelize.transaction();
     try {
         const companyId = await companyRepository.getDefaultCompanyIdByUserId(userId);
         if (!companyId) {
+            await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.USER_NOT_FOUND, statusCode: 404 });
         }
 
         const plan = await subscriptionPlanRepository.getPlanById(planId);
         if (!plan) {
+            await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 404 });
         }
 
@@ -181,7 +195,7 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
         let newEndDate;
 
         if (existingTrial) {
-            newEndDate = await subscriptionRepository.extendEndDate(existingTrial.id, days);
+            newEndDate = await subscriptionRepository.extendEndDate(existingTrial.id, days, { transaction });
             subscriptionId = existingTrial.id;
         } else {
             const startDate = new Date();
@@ -197,7 +211,7 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
                 billing_cycle: billingCycle,
                 created_by: adminId,
                 created_at: new Date()
-            });
+            }, { transaction });
             subscriptionId = created.id;
         }
 
@@ -209,7 +223,9 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
             reason,
             metadata: { plan_id: planId, days },
             created_by: adminId
-        });
+        }, { transaction });
+
+        await transaction.commit();
 
         await notificationService.notifyUser({
             userId,
@@ -226,6 +242,7 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
             statusCode: 200
         });
     } catch (error) {
+        await transaction.rollback().catch(() => {});
         errorLogger.error(error);
         return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.EXTEND_TRIAL_FAILED, statusCode: 500 });
     }
@@ -264,23 +281,34 @@ const listReferralCredits = async () => {
  * automatic path would have.
  */
 const forceApplyReferralCredit = async ({ creditId, adminId, reason }) => {
+    const transaction = await sequelize.transaction();
     try {
         const credit = await subscriptionReferralCreditRepository.findById(creditId);
         if (!credit) {
+            await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_NOT_FOUND, statusCode: 404 });
         }
         if (credit.status === 'applied') {
+            await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_ALREADY_APPLIED, statusCode: 400 });
         }
 
         const referrerSubscription = await subscriptionRepository.getActiveSubscription(credit.referrer_user_id, credit.referrer_company_id);
         if (!referrerSubscription) {
+            await transaction.rollback();
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRER_HAS_NO_ACTIVE_SUBSCRIPTION, statusCode: 400 });
         }
 
-        const REFERRAL_FREE_DAYS = 30;
-        await subscriptionRepository.extendEndDate(referrerSubscription.id, REFERRAL_FREE_DAYS);
-        await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id);
+        // Atomic claim first (WHERE status='pending'), same ordering fix as
+        // subscriptionService.applyReferralCreditIfEligible — guards against this
+        // running concurrently with the automatic path for the same credit.
+        const claimed = await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id, { transaction });
+        if (!claimed) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_ALREADY_APPLIED, statusCode: 400 });
+        }
+
+        await subscriptionRepository.extendEndDate(referrerSubscription.id, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS, { transaction });
 
         await subscriptionAdminActionRepository.create({
             referral_credit_id: credit.id,
@@ -290,7 +318,9 @@ const forceApplyReferralCredit = async ({ creditId, adminId, reason }) => {
             reason,
             metadata: { referred_user_id: credit.referred_user_id },
             created_by: adminId
-        });
+        }, { transaction });
+
+        await transaction.commit();
 
         await notificationService.notifyUser({
             userId: credit.referrer_user_id,
@@ -303,6 +333,7 @@ const forceApplyReferralCredit = async ({ creditId, adminId, reason }) => {
 
         return ServiceResponse.success({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_FORCE_APPLY_SUCCESS, statusCode: 200 });
     } catch (error) {
+        await transaction.rollback().catch(() => {});
         errorLogger.error(error);
         return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_FORCE_APPLY_FAILED, statusCode: 500 });
     }

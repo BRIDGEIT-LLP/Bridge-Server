@@ -14,22 +14,69 @@ const { errorLogger } = require('../configs/logger');
 const suspendExpiredGraceSubscriptions = async () => {
     try {
         const expired = await subscriptionRepository.findExpiredGraceSubscriptions();
+        let suspendedCount = 0;
 
         for (const subscription of expired) {
-            await subscriptionRepository.suspendSubscription(subscription.id);
+            // Per-row try/catch — one failing row (bad data, a transient DB
+            // hiccup) must not abort the rest of the batch.
+            try {
+                await subscriptionRepository.suspendSubscription(subscription.id);
 
-            await notificationService.notifyUser({
-                userId: subscription.user_id,
-                companyId: subscription.company_id,
-                type: 'SUBSCRIPTION_SUSPENDED',
-                title: 'Membership suspended',
-                message: 'Your grace period ended without a successful renewal, so your membership is now suspended. Renew to restore access.',
-                data: { subscription_id: subscription.id }
-            });
+                await notificationService.notifyUser({
+                    userId: subscription.user_id,
+                    companyId: subscription.company_id,
+                    type: 'SUBSCRIPTION_SUSPENDED',
+                    title: 'Membership suspended',
+                    message: 'Your grace period ended without a successful renewal, so your membership is now suspended. Renew to restore access.',
+                    data: { subscription_id: subscription.id }
+                });
+                suspendedCount += 1;
+            } catch (rowError) {
+                errorLogger.error(rowError);
+            }
         }
 
-        if (expired.length > 0) {
-            console.info(`[subscriptionJobs] Suspended ${expired.length} subscription(s) past their grace period.`);
+        if (suspendedCount > 0) {
+            console.info(`[subscriptionJobs] Suspended ${suspendedCount} subscription(s) past their grace period.`);
+        }
+    } catch (error) {
+        errorLogger.error(error);
+    }
+};
+
+/**
+ * Trial/active expiry (FRD §3.5/§3.9) — a subscription whose end_date has
+ * passed with no renewal (never attempted, so never failed into grace) just
+ * ends. Without this job, a 'trial' or 'active' row keeps granting access
+ * forever past its own end_date, since nothing else ever revisits it.
+ */
+const expireEndedSubscriptions = async () => {
+    try {
+        const ended = await subscriptionRepository.findEndedSubscriptions();
+        let expiredCount = 0;
+
+        for (const subscription of ended) {
+            try {
+                await subscriptionRepository.expireSubscription(subscription.id);
+
+                await notificationService.notifyUser({
+                    userId: subscription.user_id,
+                    companyId: subscription.company_id,
+                    type: 'SUBSCRIPTION_EXPIRED',
+                    title: subscription.status === 'trial' ? 'Your trial has ended' : 'Membership expired',
+                    message: subscription.status === 'trial'
+                        ? 'Your Discovery trial has ended. Become a member to keep full access.'
+                        : 'Your membership period ended without a renewal. Renew to restore access.',
+                    data: { subscription_id: subscription.id }
+                });
+                expiredCount += 1;
+            } catch (rowError) {
+                errorLogger.error(rowError);
+            }
+        }
+
+        if (expiredCount > 0) {
+            console.info(`[subscriptionJobs] Expired ${expiredCount} subscription(s) past their end date.`);
         }
     } catch (error) {
         errorLogger.error(error);
@@ -47,14 +94,18 @@ const sendExpiryReminders = async () => {
             const expiring = await subscriptionRepository.findSubscriptionsExpiringOn(targetDate);
 
             for (const subscription of expiring) {
-                await notificationService.notifyUser({
-                    userId: subscription.user_id,
-                    companyId: subscription.company_id,
-                    type: 'SUBSCRIPTION_EXPIRY_REMINDER',
-                    title: daysAhead === 1 ? 'Membership expires tomorrow' : 'Membership expiring soon',
-                    message: `Your ${subscription.plan?.plan_name ?? 'membership'} ends on ${format(subscription.end_date, 'dd MMM yyyy')}. Renew to keep uninterrupted access.`,
-                    data: { subscription_id: subscription.id, days_ahead: daysAhead }
-                });
+                try {
+                    await notificationService.notifyUser({
+                        userId: subscription.user_id,
+                        companyId: subscription.company_id,
+                        type: 'SUBSCRIPTION_EXPIRY_REMINDER',
+                        title: daysAhead === 1 ? 'Membership expires tomorrow' : 'Membership expiring soon',
+                        message: `Your ${subscription.plan?.plan_name ?? 'membership'} ends on ${format(subscription.end_date, 'dd MMM yyyy')}. Renew to keep uninterrupted access.`,
+                        data: { subscription_id: subscription.id, days_ahead: daysAhead }
+                    });
+                } catch (rowError) {
+                    errorLogger.error(rowError);
+                }
             }
         }
     } catch (error) {
@@ -71,14 +122,19 @@ const registerSubscriptionJobs = () => {
     // Hourly — keeps the 48h grace cutoff reasonably prompt without hammering the DB.
     cron.schedule('0 * * * *', suspendExpiredGraceSubscriptions);
 
+    // Hourly too — a trial/active subscription past end_date should stop
+    // granting access reasonably promptly, same cadence as the grace cutoff.
+    cron.schedule('0 * * * *', expireEndedSubscriptions);
+
     // Once daily — reminders only need calendar-day granularity.
     cron.schedule('0 9 * * *', sendExpiryReminders);
 
-    console.info('[subscriptionJobs] Registered grace-suspend (hourly) and expiry-reminder (daily 09:00) jobs.');
+    console.info('[subscriptionJobs] Registered grace-suspend (hourly), expiry (hourly) and expiry-reminder (daily 09:00) jobs.');
 };
 
 module.exports = {
     registerSubscriptionJobs,
     suspendExpiredGraceSubscriptions,
+    expireEndedSubscriptions,
     sendExpiryReminders
 };

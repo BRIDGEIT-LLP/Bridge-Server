@@ -89,6 +89,11 @@ const sendMediaMessage = async ({ dealRoomId, senderUserId, senderRoleId, sender
             return error;
         }
 
+        const writeRestriction = await subscriptionService.checkWriteRestriction({ userId: senderUserId, companyId: senderCompanyId });
+        if (writeRestriction.restricted) {
+            return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
+        }
+
         const rule = CHAT_MEDIA_RULES[file.mimetype];
         if (!rule || file.size > rule.maxSize) {
             return ServiceResponse.error({ message: CHAT_MESSAGES.MEDIA_UPLOAD_FAILED, statusCode: 400 });
