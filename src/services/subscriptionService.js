@@ -889,7 +889,12 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
 
     const newFailedCount = await subscriptionRepository.incrementFailedAttempt(currentSubscription.id, paymentTransaction.user_id);
 
-    if (newFailedCount >= 2) {
+    // Only the transition INTO grace (not already 'grace') sets the 48h
+    // clock — without this guard, every further failed retry while already
+    // in grace pushed grace_period_ends_at out another 48h from now, so a
+    // user who keeps retrying and failing never actually reaches the
+    // 48-hour cutoff and is never suspended by the hourly job.
+    if (newFailedCount >= 2 && currentSubscription.status !== 'grace') {
         const graceEndsAt = new Date(Date.now() + SUBSCRIPTION_CONFIG.GRACE_PERIOD_HOURS * 60 * 60 * 1000);
         await subscriptionRepository.setGracePeriod(currentSubscription.id, graceEndsAt, paymentTransaction.user_id);
 

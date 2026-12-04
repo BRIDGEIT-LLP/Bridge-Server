@@ -51,7 +51,14 @@ const activateSubscription = async (req, res) => {
 
         if (!userId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.USER_ID_REQUIRED, statusCode: 400 });
         if (!planId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 400 });
-        if (!reason || !reason.trim()) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+        // typeof check first — a non-string reason (number, object, array) has
+        // no .trim() and would otherwise throw a TypeError here, surfacing as
+        // a 500 instead of the intended 400. Length capped at 255 to match the
+        // reason column (STRING(255)) — rejecting here is clearer than a DB
+        // truncation or constraint error.
+        if (typeof reason !== 'string' || !reason.trim() || reason.length > 255) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+        }
 
         const parsedPlanId = parseInt(planId, 10);
         if (!Number.isInteger(parsedPlanId) || parsedPlanId <= 0) {
@@ -82,7 +89,9 @@ const extendTrial = async (req, res) => {
 
         if (!userId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.USER_ID_REQUIRED, statusCode: 400 });
         if (!planId) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 400 });
-        if (!reason || !reason.trim()) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+        if (typeof reason !== 'string' || !reason.trim() || reason.length > 255) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+        }
 
         const parsedPlanId = parseInt(planId, 10);
         if (!Number.isInteger(parsedPlanId) || parsedPlanId <= 0) {
@@ -134,7 +143,9 @@ const forceApplyReferralCredit = async (req, res) => {
         const { creditId } = req.params;
         const { reason } = req.body;
 
-        if (!reason || !reason.trim()) return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+        if (typeof reason !== 'string' || !reason.trim() || reason.length > 255) {
+            return HttpResponse.error(res, { message: ADMIN_SUBSCRIPTION_MESSAGES.REASON_REQUIRED, statusCode: 400 });
+        }
 
         const parsedCreditId = parseInt(creditId, 10);
         if (!Number.isInteger(parsedCreditId) || parsedCreditId <= 0) {
