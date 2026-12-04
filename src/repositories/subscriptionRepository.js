@@ -291,13 +291,20 @@ const findExpiredGraceSubscriptions = async () => {
  * Flips an expired-grace subscription to 'suspended' (full lock — Phase 6's
  * "membership ended" screen reads this state).
  */
+/**
+ * `status: 'grace'` in the WHERE guards against the gap between the cron
+ * job's SELECT (findExpiredGraceSubscriptions) and this UPDATE — if the user
+ * renews in that window, their subscription is already back to 'active' and
+ * this becomes a no-op (0 rows updated) instead of clobbering a just-paid
+ * renewal back into 'suspended'.
+ */
 const suspendSubscription = async (subscriptionId) => {
     const [updatedCount] = await UserSubscription.update(
         {
             status: 'suspended',
             updated_at: new Date()
         },
-        { where: { id: subscriptionId } }
+        { where: { id: subscriptionId, status: 'grace' } }
     );
     return updatedCount;
 };
@@ -322,10 +329,16 @@ const findEndedSubscriptions = async () => {
 /**
  * Flips an ended subscription (past end_date, never renewed) to 'expired'.
  */
+/**
+ * Same race guard as suspendSubscription above — `status IN ('active','trial')`
+ * means a renewal landing between findEndedSubscriptions' SELECT and this
+ * UPDATE (which flips the row to something other than active/trial) makes
+ * this a no-op instead of expiring a subscription the user just paid for.
+ */
 const expireSubscription = async (subscriptionId) => {
     const [updatedCount] = await UserSubscription.update(
         { status: 'expired', updated_at: new Date() },
-        { where: { id: subscriptionId } }
+        { where: { id: subscriptionId, status: { [Op.in]: ['active', 'trial'] } } }
     );
     return updatedCount;
 };
