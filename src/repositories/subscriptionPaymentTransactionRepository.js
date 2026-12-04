@@ -11,8 +11,12 @@ const createTransaction = async (transactionData, { transaction } = {}) => {
 };
 
 /**
- * Finds a pending transaction for this gateway order, scoped to the requesting
- * user+company so one user cannot verify another user's payment.
+ * Finds this gateway order's transaction, scoped to the requesting
+ * user+company so one user cannot verify another user's payment. Matches
+ * 'success' as well as 'pending' — if the Razorpay webhook already won the
+ * race and activated this order before the browser's own verify call
+ * landed, the caller needs to find it too (to answer idempotently) rather
+ * than 404 on a payment that actually succeeded.
  */
 const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) => {
     return await SubscriptionPaymentTransaction.findOne({
@@ -20,14 +24,20 @@ const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) =>
             gateway_order_id: gatewayOrderId,
             user_id: userId,
             company_id: companyId,
-            status: 'pending',
+            status: { [Op.in]: ['pending', 'success'] },
             is_deleted: false
         }
     });
 };
 
 /**
- * Marks a transaction as successfully paid. Runs inside the caller's transaction.
+ * Marks a transaction as successfully paid. Runs inside the caller's
+ * transaction. The `status != 'success'` guard makes this an atomic claim —
+ * `/checkout/verify` and the webhook can both reach this for the same
+ * transaction (one delivers while the other is mid-flight); whichever call's
+ * UPDATE actually flips a row wins (truthy returned count) and should go on
+ * to cancel other subscriptions/activate/notify, while the loser (0 rows
+ * affected) must not repeat that work a second time.
  */
 const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, paymentMethod, updatedById }, { transaction } = {}) => {
     const [updatedCount] = await SubscriptionPaymentTransaction.update(
@@ -41,7 +51,7 @@ const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, 
             updated_by: updatedById
         },
         {
-            where: { id: transactionId },
+            where: { id: transactionId, status: { [Op.ne]: 'success' } },
             transaction
         }
     );

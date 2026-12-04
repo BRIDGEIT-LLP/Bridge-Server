@@ -571,6 +571,27 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
             });
         }
 
+        // The webhook can win the race and activate this exact order before this
+        // browser-side verify call lands — findPendingByGatewayOrderId now matches
+        // 'success' too specifically so this can be detected and answered
+        // idempotently, instead of 404ing a payment that actually went through.
+        if (paymentTransaction.status === 'success') {
+            const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
+            return ServiceResponse.success({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
+                data: {
+                    subscription_id: activatedSubscription.id,
+                    status: activatedSubscription.status,
+                    billing_cycle: activatedSubscription.billing_cycle,
+                    start_date: format(activatedSubscription.start_date, 'dd MMM yyyy'),
+                    end_date: format(activatedSubscription.end_date, 'dd MMM yyyy'),
+                    transaction_id: paymentTransaction.id,
+                    gateway_payment_id: paymentTransaction.gateway_payment_id
+                },
+                statusCode: 200
+            });
+        }
+
         const expectedSignature = crypto
             .createHmac('sha256', process.env.RAZORPAY_TEST_SECRET)
             .update(`${razorpayOrderId}|${razorpayPaymentId}`)
@@ -589,12 +610,14 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         }
 
         const transaction = await sequelize.transaction();
+        let claimed;
         try {
-            await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, userId, { transaction });
-
-            await subscriptionRepository.activateSubscription(paymentTransaction.user_subscription_id, userId, { transaction });
-
-            await subscriptionPaymentTransactionRepository.markSuccess(
+            // Atomic claim first — mirrors the referral-credit fix above. If the
+            // webhook's own delivery wins this exact race in the gap between our
+            // read above and here, this UPDATE affects 0 rows and `claimed` is
+            // falsy, so this call backs off instead of cancelling/activating a
+            // second time and sending a duplicate "payment successful" notification.
+            claimed = await subscriptionPaymentTransactionRepository.markSuccess(
                 paymentTransaction.id,
                 {
                     gatewayPaymentId: razorpayPaymentId,
@@ -604,42 +627,56 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                 { transaction }
             );
 
-            await transaction.commit();
-
-            const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
-
-            await notificationService.notifyUser({
-                userId,
-                companyId,
-                type: 'PAYMENT_SUCCESS',
-                title: 'Payment successful',
-                message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
-                data: { subscription_id: activatedSubscription.id, gateway_payment_id: razorpayPaymentId }
-            });
-
-            try {
-                await applyReferralCreditIfEligible(userId);
-            } catch (referralError) {
-                errorLogger.error(referralError);
+            if (claimed) {
+                await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, userId, { transaction });
+                await subscriptionRepository.activateSubscription(paymentTransaction.user_subscription_id, userId, { transaction });
             }
 
-            return ServiceResponse.success({
-                message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
-                data: {
-                    subscription_id: activatedSubscription.id,
-                    status: activatedSubscription.status,
-                    billing_cycle: activatedSubscription.billing_cycle,
-                    start_date: format(activatedSubscription.start_date, 'dd MMM yyyy'),
-                    end_date: format(activatedSubscription.end_date, 'dd MMM yyyy'),
-                    transaction_id: paymentTransaction.id,
-                    gateway_payment_id: razorpayPaymentId
-                },
-                statusCode: 200
-            });
+            await transaction.commit();
         } catch (dbError) {
             await transaction.rollback();
             throw dbError;
         }
+
+        const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
+
+        // Everything from here on is best-effort follow-up to an already-committed
+        // payment — a failure in notifying or crediting a referral must never turn
+        // into a response telling a successfully-paying user their payment failed
+        // (the earlier version of this function could do exactly that: a null or
+        // slow post-commit read here threw, and the generic catch below would have
+        // reported PAYMENT_VERIFY_FAILED even though the DB write had succeeded).
+        if (claimed) {
+            try {
+                if (activatedSubscription) {
+                    await notificationService.notifyUser({
+                        userId,
+                        companyId,
+                        type: 'PAYMENT_SUCCESS',
+                        title: 'Payment successful',
+                        message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
+                        data: { subscription_id: activatedSubscription.id, gateway_payment_id: razorpayPaymentId }
+                    });
+                }
+                await applyReferralCreditIfEligible(userId);
+            } catch (followUpError) {
+                errorLogger.error(followUpError);
+            }
+        }
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
+            data: {
+                subscription_id: paymentTransaction.user_subscription_id,
+                status: activatedSubscription?.status ?? 'active',
+                billing_cycle: activatedSubscription?.billing_cycle ?? null,
+                start_date: activatedSubscription ? format(activatedSubscription.start_date, 'dd MMM yyyy') : null,
+                end_date: activatedSubscription ? format(activatedSubscription.end_date, 'dd MMM yyyy') : null,
+                transaction_id: paymentTransaction.id,
+                gateway_payment_id: razorpayPaymentId
+            },
+            statusCode: 200
+        });
     } catch (error) {
         errorLogger.error(error);
         return ServiceResponse.error({
@@ -741,20 +778,16 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
     // Nothing in our system for this order (e.g. a stray test-mode event) — nothing to do.
     if (!paymentTransaction) return;
 
-    // Already activated — most likely the client-side checkout/verify call won the race
-    // against this webhook delivery. Idempotent no-op.
+    // Cheap early exit for the common case, but not the actual race guard —
+    // the client's /checkout/verify call can still be mid-flight between this
+    // check and the transaction below, so the real claim is markSuccess's
+    // conditional UPDATE inside the transaction, same pattern as verifyCheckoutPayment.
     if (paymentTransaction.status === 'success') return;
 
     const transaction = await sequelize.transaction();
+    let claimed;
     try {
-        await subscriptionRepository.cancelActiveSubscriptions(
-            paymentTransaction.user_id,
-            paymentTransaction.company_id,
-            paymentTransaction.user_id,
-            { transaction }
-        );
-        await subscriptionRepository.activateSubscription(paymentTransaction.user_subscription_id, paymentTransaction.user_id, { transaction });
-        await subscriptionPaymentTransactionRepository.markSuccess(
+        claimed = await subscriptionPaymentTransactionRepository.markSuccess(
             paymentTransaction.id,
             {
                 gatewayPaymentId,
@@ -764,21 +797,38 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
             },
             { transaction }
         );
+
+        if (claimed) {
+            await subscriptionRepository.cancelActiveSubscriptions(
+                paymentTransaction.user_id,
+                paymentTransaction.company_id,
+                paymentTransaction.user_id,
+                { transaction }
+            );
+            await subscriptionRepository.activateSubscription(paymentTransaction.user_subscription_id, paymentTransaction.user_id, { transaction });
+        }
+
         await transaction.commit();
     } catch (dbError) {
         await transaction.rollback();
         throw dbError;
     }
 
+    // Lost the race to /checkout/verify — that call already ran the
+    // notify/referral follow-up for this same payment, so this delivery is done.
+    if (!claimed) return;
+
     const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
-    await notificationService.notifyUser({
-        userId: paymentTransaction.user_id,
-        companyId: paymentTransaction.company_id,
-        type: 'PAYMENT_SUCCESS',
-        title: 'Payment successful',
-        message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
-        data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
-    });
+    if (activatedSubscription) {
+        await notificationService.notifyUser({
+            userId: paymentTransaction.user_id,
+            companyId: paymentTransaction.company_id,
+            type: 'PAYMENT_SUCCESS',
+            title: 'Payment successful',
+            message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
+            data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
+        });
+    }
 
     try {
         await applyReferralCreditIfEligible(paymentTransaction.user_id);
@@ -822,6 +872,15 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
         paymentTransaction.company_id
     );
     if (!currentSubscription || currentSubscription.id === paymentTransaction.user_subscription_id) return;
+
+    // Only count this as a *renewal* failure — i.e. only escalate the existing
+    // subscription's failure count — when the failed order was for the same
+    // plan the user already holds. Without this, a failed attempt to switch
+    // or upgrade to a *different* plan (a new pending subscription, hence the
+    // id mismatch just above) would otherwise dock the failure count against
+    // an unrelated, currently-paying membership and could suspend a member in
+    // good standing over an unrelated declined card on an upgrade attempt.
+    if (currentSubscription.plan_id !== paymentTransaction.plan_id) return;
 
     const newFailedCount = await subscriptionRepository.incrementFailedAttempt(currentSubscription.id, paymentTransaction.user_id);
 

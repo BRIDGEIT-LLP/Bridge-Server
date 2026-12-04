@@ -187,7 +187,17 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
         const plan = await subscriptionPlanRepository.getPlanById(planId);
         if (!plan) {
             await transaction.rollback();
-            return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_ID_REQUIRED, statusCode: 404 });
+            return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.PLAN_NOT_FOUND, statusCode: 404 });
+        }
+
+        // Refuse rather than staple a second, overlapping row onto a user who
+        // is already a paying (or grace/suspended-but-was-paying) member —
+        // findTrialSubscription alone wouldn't catch this, since none of
+        // those statuses is 'trial'.
+        const existingActive = await subscriptionRepository.findActiveOrGraceSubscription(userId, companyId);
+        if (existingActive) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.USER_ALREADY_ACTIVE, statusCode: 400 });
         }
 
         const existingTrial = await subscriptionRepository.findTrialSubscription(userId, companyId);
