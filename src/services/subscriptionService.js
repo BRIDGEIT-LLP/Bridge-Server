@@ -6,8 +6,11 @@ const { sequelize } = require('../models');
 const subscriptionPlanRepository = require('../repositories/subscriptionPlanRepository');
 const subscriptionRepository = require('../repositories/subscriptionRepository');
 const subscriptionPaymentTransactionRepository = require('../repositories/subscriptionPaymentTransactionRepository');
+const subscriptionReferralCreditRepository = require('../repositories/subscriptionReferralCreditRepository');
+const paywallPromptLogRepository = require('../repositories/paywallPromptLogRepository');
 const razorpayWebhookEventRepository = require('../repositories/razorpayWebhookEventRepository');
 const companyRepository = require('../repositories/companyRepository');
+const userRepository = require('../repositories/userRepository');
 const notificationService = require('./notificationService');
 // Preserved to keep findActivePrememiumSubscription working for connectionController
 // and matchingService — the typo in the filename is intentional (matches existing file).
@@ -131,7 +134,7 @@ const selectPlan = async ({ planId, userId, companyId }) => {
  */
 const getUserSubscription = async ({ userId, companyId }) => {
     try {
-        const subscription = await subscriptionRepository.getActiveSubscription(userId, companyId);
+        const subscription = await subscriptionRepository.findCurrentSubscription(userId, companyId);
 
         if (!subscription) {
             return ServiceResponse.error({
@@ -193,6 +196,158 @@ const findActivePrememiumSubscription = async (companyId, userId) => {
     }
 };
 
+const REFERRAL_FREE_DAYS = 30;
+
+/**
+ * Lazily generates+persists a stable referral code the first time it's
+ * needed (FRD §3.7) — "BRIDGE-<FIRSTNAME>-<3 digits>", retried on the rare
+ * unique-constraint collision.
+ */
+const getOrCreateReferralCode = async (user) => {
+    if (user.referral_code) return user.referral_code;
+
+    const namePart = (user.first_name || 'MEMBER').toUpperCase().replace(/[^A-Z]/g, '') || 'MEMBER';
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        const suffix = String(Math.floor(Math.random() * 900) + 100);
+        const candidate = `BRIDGE-${namePart}-${suffix}`;
+        try {
+            await userRepository.setReferralCode(user.id, candidate);
+            return candidate;
+        } catch (error) {
+            // Unique constraint hit — try again with a new random suffix.
+            if (attempt === 4) throw error;
+        }
+    }
+    return null;
+};
+
+/**
+ * "Vouch for someone" widget data — the user's own code plus everyone
+ * they've referred so far and whether the free-month credit has applied.
+ */
+const getReferralOverview = async ({ userId, companyId }) => {
+    try {
+        const user = await userRepository.getUserById(userId);
+        const referralCode = await getOrCreateReferralCode(user);
+        const credits = await subscriptionReferralCreditRepository.listForReferrer(userId);
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.REFERRAL_FETCH_SUCCESS,
+            data: {
+                referral_code: referralCode,
+                referred: credits.map((credit) => ({
+                    name: [credit.referred_user?.first_name, credit.referred_user?.last_name].filter(Boolean).join(' ') || 'Member',
+                    organization_name: credit.referred_user?.organization_name ?? null,
+                    status: credit.status,
+                    applied_at: credit.applied_at ? format(credit.applied_at, 'dd MMM yyyy') : null
+                }))
+            },
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.REFERRAL_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * Creates a pending referral credit row the first time a user's checkout
+ * carries a referral code — a no-op (not an error) for a missing/unknown/
+ * self-referral code, or if this user has already redeemed one before.
+ */
+const redeemReferralCodeIfEligible = async ({ referralCode, referredUserId, referredCompanyId }) => {
+    if (!referralCode) return;
+
+    const alreadyRedeemed = await subscriptionReferralCreditRepository.findByReferredUserId(referredUserId);
+    if (alreadyRedeemed) return;
+
+    const referrer = await userRepository.findByReferralCode(referralCode);
+    if (!referrer || referrer.id === referredUserId) return;
+
+    const referrerCompanyId = await companyRepository.getDefaultCompanyIdByUserId(referrer.id);
+    if (!referrerCompanyId) return;
+
+    await subscriptionReferralCreditRepository.createCredit({
+        referrer_user_id: referrer.id,
+        referrer_company_id: referrerCompanyId,
+        referred_user_id: referredUserId,
+        referred_company_id: referredCompanyId,
+        referral_code: referralCode.toUpperCase(),
+        status: 'pending',
+        created_at: new Date()
+    });
+};
+
+/**
+ * If this was the referred user's first-ever successful payment, applies
+ * their pending referral credit: extends the referrer's current active
+ * subscription by REFERRAL_FREE_DAYS and marks the credit 'applied'. Guarded
+ * against double-crediting by markApplied's own status='pending' WHERE
+ * clause (an already-applied row is a no-op) and by only running this at
+ * all when countSuccessfulByUser === 1.
+ */
+const applyReferralCreditIfEligible = async (referredUserId) => {
+    const successfulCount = await subscriptionPaymentTransactionRepository.countSuccessfulByUser(referredUserId);
+    if (successfulCount !== 1) return;
+
+    const credit = await subscriptionReferralCreditRepository.findByReferredUserId(referredUserId);
+    if (!credit || credit.status !== 'pending') return;
+
+    const referrerSubscription = await subscriptionRepository.getActiveSubscription(credit.referrer_user_id, credit.referrer_company_id);
+    if (!referrerSubscription) return; // Referrer has no active cycle to extend — nothing to credit yet.
+
+    await subscriptionRepository.extendEndDate(referrerSubscription.id, REFERRAL_FREE_DAYS);
+    await subscriptionReferralCreditRepository.markApplied(credit.id, referrerSubscription.id);
+
+    await notificationService.notifyUser({
+        userId: credit.referrer_user_id,
+        companyId: credit.referrer_company_id,
+        type: 'REFERRAL_CREDIT_APPLIED',
+        title: 'You earned a free month!',
+        message: 'Someone you referred just became a member — your next month is on us.',
+        data: { credit_id: credit.id }
+    });
+};
+
+/**
+ * Auto-creates the Discovery trial subscription on KYC approval (FRD §3.5,
+ * §5.1) — called from kycService.updateReviewStatus's 'approve' branch,
+ * inside its already-open transaction. A nominal plan (Monthly) is attached
+ * purely so the trial banner/screens have benefits/pricing to show; the
+ * trial itself is free — nothing is charged. Skips silently if this
+ * user+company already has any subscription history (re-approval, or a
+ * company that's already a paying/past member) so a trial is never
+ * stapled onto real subscription history.
+ */
+const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction }) => {
+    const alreadyHasSubscription = await subscriptionRepository.hasAnySubscription(userId, companyId, { transaction });
+    if (alreadyHasSubscription) return null;
+
+    const plan = await subscriptionPlanRepository.getPlanByCode('MONTHLY');
+    if (!plan) return null; // No plan configured yet — nothing to attach the trial to.
+
+    const startDate = new Date();
+    const endDate = addDays(startDate, trialDays);
+
+    return await subscriptionRepository.createSubscription(
+        {
+            user_id: userId,
+            company_id: companyId,
+            plan_id: plan.id,
+            start_date: format(startDate, 'dd MMM yyyy'),
+            end_date: format(endDate, 'dd MMM yyyy'),
+            status: 'trial',
+            billing_cycle: 'monthly',
+            created_by: userId,
+            created_at: new Date()
+        },
+        { transaction }
+    );
+};
+
 /**
  * Creates a Razorpay order for the given plan and a matching 'pending'
  * user_subscription + subscription_payment_transaction pair.
@@ -205,7 +360,7 @@ const findActivePrememiumSubscription = async (companyId, userId) => {
  * - The Razorpay order is created before any DB write; if Razorpay is unreachable,
  *   no pending rows are left behind (plan §6 "gateway failure" handling).
  */
-const createCheckoutOrder = async ({ planId, userId, companyId }) => {
+const createCheckoutOrder = async ({ planId, userId, companyId, referralCode }) => {
     try {
         const company = await companyRepository.getCompanyById(companyId);
         if (!company || company.kyc_status !== KYC_STATUS.APPROVED) {
@@ -213,6 +368,13 @@ const createCheckoutOrder = async ({ planId, userId, companyId }) => {
                 message: SUBSCRIPTION_PAYMENT_MESSAGES.KYC_NOT_APPROVED,
                 statusCode: 403
             });
+        }
+
+        // Best-effort — a bad/unknown code should never block checkout itself.
+        try {
+            await redeemReferralCodeIfEligible({ referralCode, referredUserId: userId, referredCompanyId: companyId });
+        } catch (referralError) {
+            errorLogger.error(referralError);
         }
 
         const plan = await subscriptionPlanRepository.getPlanById(planId);
@@ -391,6 +553,12 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                 data: { subscription_id: activatedSubscription.id, gateway_payment_id: razorpayPaymentId }
             });
 
+            try {
+                await applyReferralCreditIfEligible(userId);
+            } catch (referralError) {
+                errorLogger.error(referralError);
+            }
+
             return ServiceResponse.success({
                 message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
                 data: {
@@ -547,6 +715,12 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
         message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
         data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
     });
+
+    try {
+        await applyReferralCreditIfEligible(paymentTransaction.user_id);
+    } catch (referralError) {
+        errorLogger.error(referralError);
+    }
 };
 
 /**
@@ -729,6 +903,22 @@ const checkWriteRestriction = async ({ userId, companyId }) => {
     return { restricted: true, status: subscription.status, message };
 };
 
+/**
+ * Records a paywall-prompt impression (FRD §3.5.2, S39 — "is logged for
+ * admin reporting") — fire-and-forget from the frontend whenever the modal
+ * is shown to a gated user, so the admin revenue tile can report how often
+ * each action is turning non-members away.
+ */
+const logPaywallPrompt = async ({ userId, companyId, action }) => {
+    try {
+        await paywallPromptLogRepository.create({ user_id: userId, company_id: companyId, action });
+        return ServiceResponse.success({ message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYWALL_PROMPT_LOGGED, statusCode: 201 });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({ message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYWALL_PROMPT_LOG_FAILED, statusCode: 500 });
+    }
+};
+
 module.exports = {
     getPlans,
     selectPlan,
@@ -739,5 +929,8 @@ module.exports = {
     getInvoices,
     cancelSubscription,
     handleRazorpayWebhook,
-    checkWriteRestriction
+    checkWriteRestriction,
+    getReferralOverview,
+    createTrialOnApproval,
+    logPaywallPrompt
 };

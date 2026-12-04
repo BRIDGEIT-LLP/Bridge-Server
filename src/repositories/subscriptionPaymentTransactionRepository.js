@@ -1,5 +1,6 @@
 'use strict';
 
+const { Op, fn, col } = require('sequelize');
 const { SubscriptionPaymentTransaction, SubscriptionPlan } = require('../models');
 
 /**
@@ -82,6 +83,39 @@ const findByGatewayOrderId = async (gatewayOrderId) => {
 };
 
 /**
+ * How many of this user's payments have ever succeeded — used to detect
+ * "this was their first successful payment" (referral credit, FRD §3.7)
+ * right after marking the current one a success.
+ */
+const countSuccessfulByUser = async (userId) => {
+    return await SubscriptionPaymentTransaction.count({
+        where: { user_id: userId, status: 'success', is_deleted: false }
+    });
+};
+
+/**
+ * Total successful revenue, all-time and for the given month-start — backs
+ * the admin revenue summary. A single aggregate query rather than two, since
+ * both numbers come off the same `status='success'` row set.
+ */
+const getRevenueSummary = async (monthStart) => {
+    const [totalRow] = await SubscriptionPaymentTransaction.findAll({
+        where: { status: 'success', is_deleted: false },
+        attributes: [[fn('COALESCE', fn('SUM', col('amount')), 0), 'total']],
+        raw: true
+    });
+    const [monthRow] = await SubscriptionPaymentTransaction.findAll({
+        where: { status: 'success', is_deleted: false, paid_at: { [Op.gte]: monthStart } },
+        attributes: [[fn('COALESCE', fn('SUM', col('amount')), 0), 'total']],
+        raw: true
+    });
+    return {
+        totalRevenue: Number(totalRow?.total ?? 0),
+        monthRevenue: Number(monthRow?.total ?? 0)
+    };
+};
+
+/**
  * Full payment history for a user+company, newest first, with the plan name
  * joined in — backs the "History and invoices" table (FRD §3.9/S31).
  */
@@ -109,5 +143,7 @@ module.exports = {
     findByGatewayOrderId,
     markSuccess,
     markFailed,
+    countSuccessfulByUser,
+    getRevenueSummary,
     listTransactions
 };

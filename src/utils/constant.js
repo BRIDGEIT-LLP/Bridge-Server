@@ -445,7 +445,9 @@ const PERMISSIONS = {
         SELECT_PLAN: 'SUBSCRIPTION.SELECT_PLAN',
         VIEW_MY_SUBSCRIPTION: 'SUBSCRIPTION.VIEW_MY_SUBSCRIPTION',
         VIEW_INVOICES: 'SUBSCRIPTION.VIEW_INVOICES',
-        CANCEL_SUBSCRIPTION: 'SUBSCRIPTION.CANCEL_SUBSCRIPTION'
+        CANCEL_SUBSCRIPTION: 'SUBSCRIPTION.CANCEL_SUBSCRIPTION',
+        VIEW_REFERRAL: 'SUBSCRIPTION.VIEW_REFERRAL',
+        LOG_PAYWALL_PROMPT: 'SUBSCRIPTION.LOG_PAYWALL_PROMPT'
     },
     NOTIFICATION: {
         VIEW: 'NOTIFICATION.VIEW',
@@ -512,6 +514,13 @@ const PERMISSIONS = {
         SUSPENSION_ACTION: 'ADMIN_USER.SUSPENSION_ACTION',
         SWITCH_ROLE_ACTION: 'ADMIN_USER.SWITCH_ROLE_ACTION',
         SWITCHED_ROLE_LIST: 'ADMIN_USER.SWITCHED_ROLE_LIST'
+    },
+    ADMIN_SUBSCRIPTION: {
+        LIST: 'ADMIN_SUBSCRIPTION.LIST',
+        VIEW_REVENUE: 'ADMIN_SUBSCRIPTION.VIEW_REVENUE',
+        ACTIVATE: 'ADMIN_SUBSCRIPTION.ACTIVATE',
+        EXTEND_TRIAL: 'ADMIN_SUBSCRIPTION.EXTEND_TRIAL',
+        MANAGE_REFERRAL_CREDIT: 'ADMIN_SUBSCRIPTION.MANAGE_REFERRAL_CREDIT'
     },
     ADMIN_KYC: {
         DOCUMENT_ACTION: 'ADMIN_KYC.DOCUMENT_ACTION',
@@ -952,7 +961,34 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     WEBHOOK_SIGNATURE_INVALID: 'Webhook signature verification failed',
     WEBHOOK_PROCESSED: 'Webhook processed',
     WEBHOOK_DUPLICATE: 'Duplicate webhook delivery ignored',
-    WEBHOOK_PROCESSING_FAILED: 'Error encountered while processing webhook'
+    WEBHOOK_PROCESSING_FAILED: 'Error encountered while processing webhook',
+    REFERRAL_FETCH_SUCCESS: 'Referral details fetched successfully',
+    REFERRAL_FETCH_FAILED: 'Error encountered while fetching referral details',
+    PAYWALL_PROMPT_LOGGED: 'Paywall prompt logged',
+    PAYWALL_PROMPT_LOG_FAILED: 'Error encountered while logging the paywall prompt'
+};
+
+const ADMIN_SUBSCRIPTION_MESSAGES = {
+    LIST_SUCCESS: 'Subscriptions fetched successfully',
+    LIST_FAILED: 'Error encountered while fetching subscriptions',
+    REVENUE_SUCCESS: 'Revenue summary fetched successfully',
+    REVENUE_FAILED: 'Error encountered while fetching revenue summary',
+    REASON_REQUIRED: 'A reason is required for this action',
+    USER_ID_REQUIRED: 'userId is required',
+    PLAN_ID_REQUIRED: 'planId is required',
+    DAYS_REQUIRED: 'days must be a positive number',
+    USER_NOT_FOUND: 'User not found',
+    ACTIVATE_SUCCESS: 'Subscription activated successfully',
+    ACTIVATE_FAILED: 'Error encountered while activating the subscription',
+    EXTEND_TRIAL_SUCCESS: 'Trial extended successfully',
+    EXTEND_TRIAL_FAILED: 'Error encountered while extending the trial',
+    REFERRAL_CREDIT_LIST_SUCCESS: 'Referral credits fetched successfully',
+    REFERRAL_CREDIT_LIST_FAILED: 'Error encountered while fetching referral credits',
+    REFERRAL_CREDIT_NOT_FOUND: 'Referral credit not found',
+    REFERRAL_CREDIT_ALREADY_APPLIED: 'This referral credit has already been applied',
+    REFERRER_HAS_NO_ACTIVE_SUBSCRIPTION: 'The referrer has no active subscription to credit',
+    REFERRAL_CREDIT_FORCE_APPLY_SUCCESS: 'Referral credit applied successfully',
+    REFERRAL_CREDIT_FORCE_APPLY_FAILED: 'Error encountered while applying the referral credit'
 };
 
 const NOTIFICATION_MESSAGES = {
@@ -1005,7 +1041,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, USER_ROLES_CODE, ADMIN_ROLES_CODE,
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
     DEAL_ROOM_TERM_SHEET_MESSAGES, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
-    SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, NOTIFICATION_MESSAGES,
+    SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, NOTIFICATION_MESSAGES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,
     ADMIN_PROFILE_MESSAGES, ROLE_SWITCH_MESSAGES, ADMIN_USER_DETAIL_MESSAGES, LOGIN_LOCKOUT_LIMITS,

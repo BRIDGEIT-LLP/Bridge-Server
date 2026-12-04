@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op } = require('sequelize');
-const { UserSubscription, SubscriptionPlan } = require('../models');
+const { UserSubscription, SubscriptionPlan, User } = require('../models');
 
 /**
  * Creates a new user_subscription row inside a sequelize transaction.
@@ -22,6 +22,35 @@ const getActiveSubscription = async (userId, companyId) => {
             status: 'active',
             is_deleted: false
         },
+        include: [
+            {
+                model: SubscriptionPlan,
+                as: 'plan',
+                attributes: ['id', 'plan_name', 'plan_benefits', 'validity_days']
+            }
+        ]
+    });
+};
+
+/**
+ * The subscription the membership screen (S31/S40/S41) should render,
+ * whatever state it's in — unlike getActiveSubscription (status==='active'
+ * only), this also surfaces 'grace' (read-only lock) and 'suspended'
+ * (membership ended) so the UI can show the right banner/CTA instead of
+ * falling through to "no subscription" and showing the plan picker.
+ * Deliberately excludes 'pending' (an in-flight/abandoned checkout order,
+ * not a real current cycle) and 'cancelled' (fully ended, user should see
+ * the plan picker again).
+ */
+const findCurrentSubscription = async (userId, companyId) => {
+    return await UserSubscription.findOne({
+        where: {
+            user_id: userId,
+            company_id: companyId,
+            status: { [Op.in]: ['active', 'grace', 'suspended'] },
+            is_deleted: false
+        },
+        order: [['created_at', 'DESC']],
         include: [
             {
                 model: SubscriptionPlan,
@@ -161,6 +190,65 @@ const setGracePeriod = async (subscriptionId, graceEndsAt, updatedById) => {
 };
 
 /**
+ * Pushes a subscription's end_date out by the given number of days — the
+ * referral credit's "your next month free" (FRD §3.7): the referrer's
+ * current cycle simply runs longer, rather than minting a separate free
+ * period to track.
+ */
+const extendEndDate = async (subscriptionId, extraDays, { transaction } = {}) => {
+    const subscription = await UserSubscription.findOne({ where: { id: subscriptionId }, transaction });
+    if (!subscription) return null;
+    const newEndDate = new Date(subscription.end_date);
+    newEndDate.setDate(newEndDate.getDate() + extraDays);
+    await UserSubscription.update(
+        { end_date: newEndDate, updated_at: new Date() },
+        { where: { id: subscriptionId }, transaction }
+    );
+    return newEndDate;
+};
+
+/**
+ * Whether this user+company has ever had any subscription row at all —
+ * guards the auto-trial-on-KYC-approval hook (FRD §3.5/Phase 9) so a
+ * re-approval, or a company that already has real subscription history,
+ * never gets a trial row stapled on top.
+ */
+const hasAnySubscription = async (userId, companyId, { transaction } = {}) => {
+    const count = await UserSubscription.count({
+        where: { user_id: userId, company_id: companyId, is_deleted: false },
+        transaction
+    });
+    return count > 0;
+};
+
+/**
+ * The user's current 'trial' subscription, if any — admin "extend trial"
+ * extends this one instead of creating a duplicate.
+ */
+const findTrialSubscription = async (userId, companyId) => {
+    return await UserSubscription.findOne({
+        where: { user_id: userId, company_id: companyId, status: 'trial', is_deleted: false }
+    });
+};
+
+/**
+ * Every subscription in the system, newest first, with the plan + owning
+ * user/company joined in — backs the admin subscription list (no
+ * server-side filtering/pagination, per this codebase's existing admin-list
+ * convention of returning everything and filtering client-side).
+ */
+const listAllSubscriptions = async () => {
+    return await UserSubscription.findAll({
+        where: { is_deleted: false },
+        include: [
+            { model: SubscriptionPlan, as: 'plan', attributes: ['id', 'plan_name', 'plan_code'] },
+            { model: User, as: 'user', attributes: ['id', 'first_name', 'last_name', 'organization_name', 'company_email'] }
+        ],
+        order: [['created_at', 'DESC']]
+    });
+};
+
+/**
  * All subscriptions whose grace window has expired with no successful
  * renewal — the scheduled job flips these to 'suspended'.
  */
@@ -220,14 +308,19 @@ const findSubscriptionsExpiringOn = async (targetDate) => {
 module.exports = {
     createSubscription,
     getActiveSubscription,
+    findCurrentSubscription,
     cancelActiveSubscriptions,
     findRestrictedSubscription,
     findSubscriptionById,
     activateSubscription,
     setCancelAtPeriodEnd,
+    extendEndDate,
     incrementFailedAttempt,
     setGracePeriod,
     findExpiredGraceSubscriptions,
     suspendSubscription,
-    findSubscriptionsExpiringOn
+    findSubscriptionsExpiringOn,
+    findTrialSubscription,
+    listAllSubscriptions,
+    hasAnySubscription
 };

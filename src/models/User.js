@@ -37,6 +37,16 @@ module.exports = (sequelize) => {
             type: DataTypes.STRING,
             allowNull: true
         },
+
+        // Generated lazily the first time GET /subscriptions/referral is called
+        // (FRD §3.7) — a stable, shareable "vouch code" the user hands out; a
+        // redemption against it at someone else's first checkout creates a
+        // subscription_referral_credit row.
+        referral_code: {
+            type: DataTypes.STRING(50),
+            allowNull: true,
+            unique: true
+        },
         short_bio: {
             type: DataTypes.STRING(300),
             allowNull: true

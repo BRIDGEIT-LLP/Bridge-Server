@@ -127,12 +127,13 @@ const createCheckoutOrder = async (req, res) => {
     try {
         const userId = req.userId;
         const companyId = req.companyId;
-        const { plan_id } = req.body;
+        const { plan_id, referral_code } = req.body;
 
         const result = await subscriptionService.createCheckoutOrder({
             planId: parseInt(plan_id, 10),
             userId,
-            companyId
+            companyId,
+            referralCode: referral_code || null
         });
 
         if (!result.success) {
@@ -301,6 +302,73 @@ const handleWebhook = async (req, res) => {
     }
 };
 
+/**
+ * GET /api/v1/subscriptions/referral
+ * "Vouch for someone" widget data (FRD §3.7) — the user's own referral code
+ * plus everyone they've referred so far and whether the free-month credit
+ * has applied.
+ */
+const getReferral = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+
+        const result = await subscriptionService.getReferralOverview({ userId, companyId });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.REFERRAL_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * POST /api/v1/subscriptions/paywall-prompt
+ * Body: { action } — e.g. 'request_introduction'. Fire-and-forget logging
+ * call from the frontend paywall modal (FRD §3.5.2/S39).
+ */
+const logPaywallPrompt = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+        const { action } = req.body;
+
+        if (!action) {
+            return HttpResponse.error(res, { message: 'action is required', statusCode: 400 });
+        }
+
+        const result = await subscriptionService.logPaywallPrompt({ userId, companyId, action });
+
+        if (!result.success) {
+            return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
+        }
+
+        return HttpResponse.success(res, { message: result.message, statusCode: result.statusCode });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYWALL_PROMPT_LOG_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
 module.exports = {
     getPlans,
     selectPlan,
@@ -309,5 +377,7 @@ module.exports = {
     verifyCheckoutPayment,
     getInvoices,
     cancelSubscription,
-    handleWebhook
+    handleWebhook,
+    getReferral,
+    logPaywallPrompt
 };

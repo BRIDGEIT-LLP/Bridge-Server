@@ -34,6 +34,12 @@ router.get('/invoices', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_
 // POST /api/v1/subscriptions/cancel — stop auto-renewal at the end of the current period
 router.post('/cancel', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.CANCEL_SUBSCRIPTION), subscriptionController.cancelSubscription);
 
+// GET /api/v1/subscriptions/referral — the authenticated user's referral code + who they've referred
+router.get('/referral', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_REFERRAL), subscriptionController.getReferral);
+
+// POST /api/v1/subscriptions/paywall-prompt — log a paywall-modal impression. Body: { action }
+router.post('/paywall-prompt', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.LOG_PAYWALL_PROMPT), subscriptionController.logPaywallPrompt);
+
 // POST /api/v1/subscriptions/webhook — Razorpay server-to-server callback.
 // No authMiddleware/authorize: Razorpay has no user session; authenticity comes
 // from the X-Razorpay-Signature HMAC verified inside the controller/service.

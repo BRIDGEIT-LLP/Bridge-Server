@@ -39,6 +39,13 @@ jest.mock('../../services/emailBlockService', () => ({
     checkEmail: jest.fn()
 }));
 
+// Phase 9 (FRD §3.5/§5.1): the approve branch creates a Discovery trial subscription.
+// Mocked like every other collaborator here — its own behavior is covered by
+// subscriptionService's own tests, not this file's.
+jest.mock('../../services/subscriptionService', () => ({
+    createTrialOnApproval: jest.fn()
+}));
+
 jest.mock('../../utils/encryption', () => ({ decrypt: jest.fn(), encrypt: jest.fn() }));
 
 jest.mock('../../configs/logger', () => ({

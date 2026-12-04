@@ -9,7 +9,8 @@ const createCheckoutOrderSchema = Joi.object({
         'number.integer': 'plan_id must be an integer',
         'number.positive': 'plan_id must be a positive number',
         'any.required': 'plan_id is required'
-    })
+    }),
+    referral_code: Joi.string().trim().max(50).optional().allow('', null)
 });
 
 const verifyCheckoutPaymentSchema = Joi.object({
