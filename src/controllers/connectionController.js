@@ -116,6 +116,51 @@ const getSentConnections = async (req, res, next) => {
     }
 };
 
+/**
+ * GET /api/v1/connections/usage — "requests used this month" for the
+ * Membership screen (FRD App Design S31). Mirrors the same resolution used by
+ * sendConnectionRequest/matchingService.getMatches (subscription → billing
+ * window → count → limit) without running the full matching pipeline, since
+ * only the numbers are needed here.
+ */
+const getConnectionUsage = async (req, res, next) => {
+    try {
+        const { userId, companyId } = req;
+
+        const subscriptionResult = await subscriptionService.findActivePrememiumSubscription(companyId, userId);
+        if (!subscriptionResult.success) {
+            return HttpResponse.error(res, { message: subscriptionResult.message, statusCode: subscriptionResult.statusCode });
+        }
+        const hasActiveSubscription = subscriptionResult.data ? true : false;
+
+        const windowResult = await connectionService.getConnectionBillingWindow(
+            userId,
+            subscriptionResult.data?.start_date ?? null
+        );
+        if (!windowResult.success) {
+            return HttpResponse.error(res, { message: windowResult.message, statusCode: windowResult.statusCode });
+        }
+
+        const { windowStart, windowEnd } = windowResult.data;
+        const countResult = await connectionService.getConnectionRequestsInWindow(userId, windowStart, windowEnd);
+        if (!countResult.success) {
+            return HttpResponse.error(res, { message: countResult.message, statusCode: countResult.statusCode });
+        }
+
+        const requestsUsed = countResult.data.count;
+        const requestLimit = await connectionService.getConnectionRequestLimit(userId, hasActiveSubscription);
+        const requestsRemaining = Math.max(requestLimit - requestsUsed, 0);
+
+        return HttpResponse.success(res, {
+            data: { requests_used: requestsUsed, requests_limit: requestLimit, requests_remaining: requestsRemaining },
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        next(error);
+    }
+};
+
 const getReceivedConnections = async (req, res, next) => {
     try {
         const { userId, roleId } = req;
@@ -134,4 +179,4 @@ const getReceivedConnections = async (req, res, next) => {
     }
 };
 
-module.exports = { sendConnectionRequest, changeConnectionStatus, getSentConnections, getReceivedConnections };
+module.exports = { sendConnectionRequest, changeConnectionStatus, getSentConnections, getReceivedConnections, getConnectionUsage };
