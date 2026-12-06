@@ -20,4 +20,10 @@ router.get('/sent', authMiddleware, authorize(PERMISSIONS.CONNECTION.VIEW_SENT),
 // GET /api/v1/connections/received — connection requests received by logged in user
 router.get('/received', authMiddleware, authorize(PERMISSIONS.CONNECTION.VIEW_RECEIVED), connectionController.getReceivedConnections);
 
+// GET /api/v1/connections/usage — requests used/limit/remaining for the current
+// billing window (Membership screen, FRD App Design S31). Reuses VIEW_SENT
+// rather than a new permission key — same "view my own connection activity"
+// scope, and avoids another permission-seed round for a read-only endpoint.
+router.get('/usage', authMiddleware, authorize(PERMISSIONS.CONNECTION.VIEW_SENT), connectionController.getConnectionUsage);
+
 module.exports = router;
