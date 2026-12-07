@@ -354,6 +354,14 @@ const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, v
         errorLogger.error(error);
     }
 
+    let vouchedByName = null;
+    try {
+        const roleInfo = await userRepository.getUserCompanyRole(userId, companyId, roleId);
+        vouchedByName = roleInfo?.vouched_by_name ?? null;
+    } catch (error) {
+        errorLogger.error(error);
+    }
+
     let verification = null;
     try {
         const [company, kycRecords] = await Promise.all([
@@ -371,7 +379,8 @@ const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, v
             fields: profile.data,
             connection_status: connectionStatus,
             connection,
-            verification
+            verification,
+            vouched_by_name: vouchedByName
         },
         statusCode: profile.statusCode
     });

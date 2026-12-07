@@ -14,6 +14,10 @@ const { PERMISSIONS } = require('../utils/constant');
 // GET /api/v1/deal-rooms?archived=true — list deal rooms for the logged in user (active by default, archived if ?archived=true)
 router.get('/', authMiddleware, authorize(PERMISSIONS.DEAL_ROOM.VIEW_LIST), dealRoomController.getDealRooms);
 
+// GET /api/v1/deal-rooms/:dealRoomId/activity — merged timeline of stage changes, offers, term sheets, meetings and files
+// Gated by the same permission as the list: anyone who can see their deal rooms can see a room's activity.
+router.get('/:dealRoomId/activity', authMiddleware, authorize(PERMISSIONS.DEAL_ROOM.VIEW_LIST), dealRoomController.getActivity);
+
 // PUT /api/v1/deal-rooms/:dealRoomId/close — close a deal room
 router.put('/:dealRoomId/close', authMiddleware, authorize(PERMISSIONS.DEAL_ROOM.CLOSE), validate(closeDealRoomSchema), dealRoomController.closeDealRoom);
 
