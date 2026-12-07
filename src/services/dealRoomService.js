@@ -10,6 +10,7 @@ const dealRoomTermSheetRepository = require('../repositories/dealRoomTermSheetRe
 const dealRoomB2BConfirmationRepository = require('../repositories/dealRoomB2BConfirmationRepository');
 const dealRoomOfferRepository = require('../repositories/dealRoomOfferRepository');
 const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
+const dealRoomActivityRepository = require('../repositories/dealRoomActivityRepository');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { DEAL_ROOM_STATUS, DEAL_ROOM_MESSAGES, DEAL_ROOM_STAGES, DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES } = require('../utils/constant');
 
@@ -20,6 +21,24 @@ const getDealRooms = async (userId, roleId, { archived = false } = {}) => {
     } catch (error) {
         errorLogger.error(error);
         return ServiceResponse.error({ message: DEAL_ROOM_MESSAGES.FETCH_FAILED, statusCode: 500 });
+    }
+};
+
+const getActivity = async (dealRoomId, userId) => {
+    try {
+        const dealRoom = await dealRoomRepository.findById(dealRoomId);
+        if (!dealRoom) {
+            return ServiceResponse.error({ message: DEAL_ROOM_MESSAGES.NOT_FOUND, statusCode: 404 });
+        }
+        if (!isParticipant(dealRoom, userId)) {
+            return ServiceResponse.error({ message: DEAL_ROOM_MESSAGES.FORBIDDEN, statusCode: 403 });
+        }
+
+        const events = await dealRoomActivityRepository.findByDealRoomId(dealRoomId);
+        return ServiceResponse.success({ data: events, message: DEAL_ROOM_MESSAGES.ACTIVITY_SUCCESS, statusCode: 200 });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({ message: DEAL_ROOM_MESSAGES.ACTIVITY_FAILED, statusCode: 500 });
     }
 };
 
@@ -327,6 +346,7 @@ const respondStageUpdate = async ({ dealRoomId, requestId, decision, respondedBy
 
 module.exports = {
     getDealRooms,
+    getActivity,
     createDealRoom,
     closeDealRoom,
     isParticipant,

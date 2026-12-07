@@ -678,6 +678,8 @@ const DEAL_ROOM_STATUS = {
 };
 
 const DEAL_ROOM_MESSAGES = {
+    ACTIVITY_SUCCESS: 'Deal room activity fetched successfully',
+    ACTIVITY_FAILED: 'Error encountered while fetching deal room activity',
     CREATE_SUCCESS: 'Deal room created successfully',
     CREATE_FAILED: 'Error encountered while creating deal room',
     FETCH_SUCCESS: 'Deal rooms fetched successfully',

@@ -444,7 +444,7 @@ const setReferralCode = async (userId, referralCode) => {
 
 const getUserCompanyRole = async (userId, companyId, roleId) => {
     const rows = await sequelize.query(
-        `SELECT cur.role_id, cur.company_id, crm.role_name, crm.role_code
+        `SELECT cur.role_id, cur.company_id, cur.vouched_by_name, crm.role_name, crm.role_code
         FROM company_user_role cur
         JOIN company_role_master crm ON crm.id = cur.role_id
         WHERE cur.user_id = :userId
