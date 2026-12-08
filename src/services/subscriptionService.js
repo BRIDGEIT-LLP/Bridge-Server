@@ -679,6 +679,16 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
             } catch (followUpError) {
                 errorLogger.error(followUpError);
             }
+
+            // Same best-effort reasoning as above — a glitch assigning the
+            // invoice number must never surface as a failed payment. Left
+            // null here, it can be backfilled later; the activation above has
+            // already committed regardless.
+            try {
+                await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, new Date());
+            } catch (invoiceError) {
+                errorLogger.error(invoiceError);
+            }
         }
 
         return ServiceResponse.success({
@@ -904,6 +914,14 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
         await applyReferralCreditIfEligible(paymentTransaction.user_id);
     } catch (referralError) {
         errorLogger.error(referralError);
+    }
+
+    // Best-effort, same reasoning as verifyCheckoutPayment — must never block
+    // or retry-loop the webhook delivery over an invoicing glitch.
+    try {
+        await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, new Date());
+    } catch (invoiceError) {
+        errorLogger.error(invoiceError);
     }
 };
 

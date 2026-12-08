@@ -61,9 +61,14 @@ const generateInvoiceNumber = async (year, { transaction } = {}) => {
  * to cancel other subscriptions/activate/notify, while the loser (0 rows
  * affected) must not repeat that work a second time.
  *
- * An invoice number is assigned only on the winning claim — generating it
- * before confirming the claim would waste a sequence slot on the loser's call
- * and leave a gap in the numbering.
+ * Deliberately does NOT assign an invoice number here (it did, briefly, in an
+ * earlier version of this function) — that ran the sequence-table UPSERT
+ * inside this same transaction, so any failure in it (e.g. the invoice_sequence
+ * table missing in an environment, or any other hiccup) would abort the whole
+ * transaction and roll back the subscription activation too, after Razorpay
+ * had already charged the customer. Invoice numbering is assigned by
+ * `assignInvoiceNumber` as a separate, best-effort, post-commit step instead —
+ * see callers in subscriptionService.js.
  */
 const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, paymentMethod, updatedById }, { transaction } = {}) => {
     const paidAt = new Date();
@@ -83,15 +88,30 @@ const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, 
         }
     );
 
-    if (updatedCount) {
-        const invoiceNumber = await generateInvoiceNumber(paidAt.getFullYear(), { transaction });
-        await SubscriptionPaymentTransaction.update(
-            { invoice_number: invoiceNumber },
-            { where: { id: transactionId }, transaction }
-        );
-    }
-
     return updatedCount;
+};
+
+/**
+ * Assigns this transaction its invoice number, in its own independent
+ * transaction — deliberately separate from the activation transaction (see
+ * markSuccess's comment). Safe to call more than once for the same
+ * transaction (the `invoice_number: null` guard makes the UPDATE a no-op if
+ * it already has one, so a retry after a transient failure can't double-assign).
+ */
+const assignInvoiceNumber = async (transactionId, paidAt) => {
+    const ownTransaction = await sequelize.transaction();
+    try {
+        const invoiceNumber = await generateInvoiceNumber(paidAt.getFullYear(), { transaction: ownTransaction });
+        const [updatedCount] = await SubscriptionPaymentTransaction.update(
+            { invoice_number: invoiceNumber },
+            { where: { id: transactionId, invoice_number: null }, transaction: ownTransaction }
+        );
+        await ownTransaction.commit();
+        return updatedCount ? invoiceNumber : null;
+    } catch (error) {
+        await ownTransaction.rollback();
+        throw error;
+    }
 };
 
 /**
@@ -210,6 +230,7 @@ module.exports = {
     findPendingByGatewayOrderId,
     findByGatewayOrderId,
     generateInvoiceNumber,
+    assignInvoiceNumber,
     markSuccess,
     markFailed,
     countSuccessfulByUser,

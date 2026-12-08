@@ -8,7 +8,30 @@ const MARGIN = 56;
 const DARK = rgb(0.13, 0.13, 0.13);
 const GREY = rgb(0.45, 0.45, 0.45);
 
-const formatInr = (amount) => `Rs. ${Number(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const formatInr = (amount) =>
+    `Rs. ${Number(amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/**
+ * Replaces any character the given StandardFonts font can't encode (WinAnsi —
+ * covers Latin-1 plus a handful of extras like em dash, but not e.g.
+ * Devanagari, CJK or emoji) with '?', character by character. Without this, a
+ * company name or address containing such a character throws inside
+ * `page.drawText` and the whole PDF download 500s. Asking the font directly
+ * (rather than guessing which code points WinAnsi covers) is what keeps this
+ * correct for the characters WinAnsi does support oddly, like '—'.
+ */
+const sanitizeForPdf = (text, font) => {
+    return Array.from(String(text ?? ''))
+        .map((ch) => {
+            try {
+                font.widthOfTextAtSize(ch, 10);
+                return ch;
+            } catch {
+                return '?';
+            }
+        })
+        .join('');
+};
 
 /**
  * Renders a single-page invoice PDF matching the App Design prototype's
@@ -29,12 +52,12 @@ const generateInvoicePdf = async (invoice) => {
         page.drawText(String(text), { x, y, size, font: f, color });
     };
 
-    draw(invoice.seller.name, { size: 14, f: bold });
+    draw(sanitizeForPdf(invoice.seller.name, bold), { size: 14, f: bold });
     y -= 16;
-    draw(invoice.seller.address, { size: 10, color: GREY });
+    draw(sanitizeForPdf(invoice.seller.address, font), { size: 10, color: GREY });
     if (invoice.seller.gstin) {
         y -= 14;
-        draw(`GSTIN: ${invoice.seller.gstin}`, { size: 10, color: GREY });
+        draw(`GSTIN: ${sanitizeForPdf(invoice.seller.gstin, font)}`, { size: 10, color: GREY });
     }
 
     // Invoice number + date, right-aligned.
@@ -53,16 +76,16 @@ const generateInvoicePdf = async (invoice) => {
 
     draw('Billed to', { size: 10, color: GREY });
     y -= 16;
-    draw(invoice.billed_to.company_name ?? '—', { size: 12, f: bold });
+    draw(sanitizeForPdf(invoice.billed_to.company_name ?? '—', bold), { size: 12, f: bold });
     if (invoice.billed_to.address) {
         y -= 16;
-        draw(invoice.billed_to.address, { size: 10, color: GREY });
+        draw(sanitizeForPdf(invoice.billed_to.address, font), { size: 10, color: GREY });
     }
 
     y -= 30;
     draw('Description', { size: 10, color: GREY });
     y -= 16;
-    draw(invoice.description, { size: 12 });
+    draw(sanitizeForPdf(invoice.description, font), { size: 12 });
 
     y -= 40;
     page.drawLine({ start: { x: MARGIN, y }, end: { x: PAGE_WIDTH - MARGIN, y }, thickness: 0.5, color: rgb(0.85, 0.85, 0.85) });
