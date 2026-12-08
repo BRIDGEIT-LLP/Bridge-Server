@@ -9,6 +9,7 @@ const { errorLogger } = require("../configs/logger.js");
 const { CHANNEL_TYPE } = require("../utils/constant.js")
 const emailTemplateRepository = require("../repositories/emailTemplateRepository.js");
 const adminConfigService = require("./adminConfigService.js");
+const { renderTemplate } = require('../utils/emailTemplate.js');
 
 const sendOtpToPhone = async (phone, otp) => {
     try {
@@ -25,17 +26,29 @@ const sendOtpToPhone = async (phone, otp) => {
     }
 };
 
-const sendOtpToEmail = async (email, otp, templateKey) => {
+/**
+ * Load the email_template row for templateKey, replace every {{key}} in its subject,
+ * html_body and text_body with params[key], then deliver it.
+ */
+const sendTemplatedEmail = async (email, templateKey, params = {}) => {
+    const template = await emailTemplateRepository.findActiveByKey(templateKey);
+    if (!template) {
+        throw new Error(`Email template not found: ${templateKey}`);
+    }
+    await sendEmail({
+        from: process.env.SES_FROM_EMAIL,
+        to: email,
+        subject: renderTemplate(template.subject, params),
+        html: renderTemplate(template.html_body, params, { escape: true }),
+        text: renderTemplate(template.text_body, params)
+    });
+};
+
+// templateParams: any extra {{placeholder}} values for the template, e.g. { userName: 'Asha' }.
+// The generated OTP is always filled in, as {{otp}} or {{OTP}} (placeholder names are case-sensitive).
+const sendOtpToEmail = async (email, otp, templateKey, templateParams = {}) => {
     try {
-        // Fetch the template, put the OTP in it, then hand it to email.service to deliver
-        const template = await emailTemplateRepository.findActiveByKey(templateKey);
-        await sendEmail({
-            from: process.env.SES_FROM_EMAIL,
-            to: email,
-            subject: template.subject,
-            html: template.html_body.replaceAll('{{otp}}', otp),
-            text: template.text_body.replaceAll('{{otp}}', otp)
-        });
+        await sendTemplatedEmail(email, templateKey, { ...templateParams, otp, OTP: otp });
         return ServiceResponse.success({ message: OTP_MESSAGES.OTP_SEND_SUCCESS });
     } catch (err) {
         // Delivery failure must not fail the API: the OTP is already stored in Redis
@@ -46,7 +59,7 @@ const sendOtpToEmail = async (email, otp, templateKey) => {
     }
 };
 
-const sendOTP = async (channelType, channelId, purpose, emailTemplateKey) => {
+const sendOTP = async (channelType, channelId, purpose, emailTemplateKey, templateParams = {}) => {
     try {
         // 1. Check block
         const blocked = await redis.get(`otp_block:${channelId}`);
@@ -94,7 +107,7 @@ const sendOTP = async (channelType, channelId, purpose, emailTemplateKey) => {
         } else {
             // Best-effort: an error response from sendOtpToEmail (already logged there)
             // is deliberately not propagated, so the API does not fail.
-            await sendOtpToEmail(channelId, otp, emailTemplateKey);
+            await sendOtpToEmail(channelId, otp, emailTemplateKey, templateParams);
         }
 
         // 8. Increment OTP resent count
@@ -204,4 +217,5 @@ const verifyOTP = async (channelId, enteredOTP, purpose) => {
 module.exports = {
     sendOTP,
     verifyOTP,
+    sendTemplatedEmail
 };
