@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op, fn, col } = require('sequelize');
-const { SubscriptionPaymentTransaction, SubscriptionPlan } = require('../models');
+const { SubscriptionPaymentTransaction, SubscriptionPlan, Company, sequelize } = require('../models');
 
 /**
  * Creates a pending payment transaction row inside the caller's transaction.
@@ -35,6 +35,24 @@ const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) =>
 };
 
 /**
+ * Atomically claims the next invoice number for the given calendar year via a
+ * single UPSERT — `ON CONFLICT (year) DO UPDATE` serializes concurrent
+ * claimants on the same row, so two payments succeeding at the same instant
+ * in the same year cannot be handed the same number. Must run inside the
+ * caller's transaction so the claim rolls back with everything else if a
+ * later step in that transaction fails.
+ */
+const generateInvoiceNumber = async (year, { transaction } = {}) => {
+    const [[row]] = await sequelize.query(
+        `INSERT INTO invoice_sequence (year, last_number) VALUES (:year, 1)
+         ON CONFLICT (year) DO UPDATE SET last_number = invoice_sequence.last_number + 1
+         RETURNING last_number;`,
+        { replacements: { year }, transaction }
+    );
+    return `INV-${year}-${String(row.last_number).padStart(4, '0')}`;
+};
+
+/**
  * Marks a transaction as successfully paid. Runs inside the caller's
  * transaction. The `status != 'success'` guard makes this an atomic claim —
  * `/checkout/verify` and the webhook can both reach this for the same
@@ -42,16 +60,25 @@ const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) =>
  * UPDATE actually flips a row wins (truthy returned count) and should go on
  * to cancel other subscriptions/activate/notify, while the loser (0 rows
  * affected) must not repeat that work a second time.
+ *
+ * Deliberately does NOT assign an invoice number here (it did, briefly, in an
+ * earlier version of this function) — that ran the sequence-table UPSERT
+ * inside this same transaction, so any failure in it (e.g. the invoice_sequence
+ * table missing in an environment, or any other hiccup) would abort the whole
+ * transaction and roll back the subscription activation too, after Razorpay
+ * had already charged the customer. Invoice numbering is assigned by
+ * `assignInvoiceNumber` as a separate, best-effort, post-commit step instead —
+ * see callers in subscriptionService.js.
  */
-const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, paymentMethod, updatedById }, { transaction } = {}) => {
+const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, paymentMethod, updatedById, paidAt = new Date() }, { transaction } = {}) => {
     const [updatedCount] = await SubscriptionPaymentTransaction.update(
         {
             status: 'success',
             gateway_payment_id: gatewayPaymentId,
             gateway_signature: gatewaySignature,
             payment_method: paymentMethod ?? null,
-            paid_at: new Date(),
-            updated_at: new Date(),
+            paid_at: paidAt,
+            updated_at: paidAt,
             updated_by: updatedById
         },
         {
@@ -59,7 +86,71 @@ const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, 
             transaction
         }
     );
+
     return updatedCount;
+};
+
+/**
+ * Assigns this transaction its invoice number, in its own independent
+ * transaction — deliberately separate from the activation transaction (see
+ * markSuccess's comment). Genuinely safe to call any number of times for the
+ * same transaction, including concurrently: the row is locked and checked
+ * FIRST, and the sequence is only ever touched once a number is actually
+ * about to be assigned. (An earlier version of this function generated the
+ * number before checking, so a no-op retry still burned a sequence slot and
+ * left a gap — exactly what matters for a GST-numbered document. The
+ * `FOR UPDATE` lock serializes a genuinely concurrent double-call the same
+ * way the earlier `WHERE invoice_number IS NULL` guard only did for
+ * sequential ones.)
+ */
+const assignInvoiceNumber = async (transactionId, paidAt) => {
+    const ownTransaction = await sequelize.transaction();
+    try {
+        const existing = await SubscriptionPaymentTransaction.findOne({
+            where: { id: transactionId },
+            attributes: ['id', 'invoice_number'],
+            transaction: ownTransaction,
+            lock: ownTransaction.LOCK.UPDATE
+        });
+
+        if (!existing || existing.invoice_number) {
+            await ownTransaction.commit();
+            return null;
+        }
+
+        const invoiceNumber = await generateInvoiceNumber(paidAt.getFullYear(), { transaction: ownTransaction });
+        await SubscriptionPaymentTransaction.update(
+            { invoice_number: invoiceNumber },
+            { where: { id: transactionId }, transaction: ownTransaction }
+        );
+        await ownTransaction.commit();
+        return invoiceNumber;
+    } catch (error) {
+        await ownTransaction.rollback();
+        throw error;
+    }
+};
+
+/**
+ * Full invoice detail for a single transaction, scoped to the requesting
+ * user+company (same reasoning as findPendingByGatewayOrderId — one user must
+ * not be able to fetch another user's invoice by guessing a transaction id).
+ * Only a 'success' transaction has an invoice at all.
+ */
+const findTransactionForInvoice = async (transactionId, userId, companyId) => {
+    return await SubscriptionPaymentTransaction.findOne({
+        where: {
+            id: transactionId,
+            user_id: userId,
+            company_id: companyId,
+            status: 'success',
+            is_deleted: false
+        },
+        include: [
+            { model: SubscriptionPlan, as: 'plan', attributes: ['plan_name'] },
+            { model: Company, as: 'company', attributes: ['company_name', 'kyc_address'] }
+        ]
+    });
 };
 
 /**
@@ -155,9 +246,12 @@ module.exports = {
     createTransaction,
     findPendingByGatewayOrderId,
     findByGatewayOrderId,
+    generateInvoiceNumber,
+    assignInvoiceNumber,
     markSuccess,
     markFailed,
     countSuccessfulByUser,
     getRevenueSummary,
-    listTransactions
+    listTransactions,
+    findTransactionForInvoice
 };

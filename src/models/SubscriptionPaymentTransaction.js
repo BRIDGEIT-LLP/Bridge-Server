@@ -54,6 +54,35 @@ module.exports = (sequelize) => {
             allowNull: false
         },
 
+        // Only set once this transaction reaches 'success' — pending/failed
+        // transactions never get one. INV-YYYY-NNNN, assigned as a separate
+        // best-effort step after activation commits (see
+        // subscriptionPaymentTransactionRepository.assignInvoiceNumber), not
+        // inside the same transaction as the activation itself.
+        invoice_number: {
+            type: DataTypes.STRING(20),
+            allowNull: true,
+            unique: true
+        },
+
+        // base_amount + gst_amount = amount. Captured at checkout time (the rate
+        // that was actually in effect then), not recomputed later from the
+        // plan's current gst_percent, which may have changed since.
+        base_amount: {
+            type: DataTypes.DECIMAL(10, 2),
+            allowNull: true
+        },
+
+        gst_amount: {
+            type: DataTypes.DECIMAL(10, 2),
+            allowNull: true
+        },
+
+        gst_percent_applied: {
+            type: DataTypes.DECIMAL(5, 2),
+            allowNull: true
+        },
+
         currency: {
             type: DataTypes.STRING(10),
             allowNull: false
