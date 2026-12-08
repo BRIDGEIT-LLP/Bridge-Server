@@ -627,6 +627,11 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         }
 
         const transaction = await sequelize.transaction();
+        // Shared with assignInvoiceNumber below so the invoice's year always
+        // matches the paid_at this same payment is actually stored with —
+        // not a separately-computed "now" that could drift to the next
+        // calendar year on a payment right at a year boundary.
+        const paidAt = new Date();
         let claimed;
         try {
             // Atomic claim first — mirrors the referral-credit fix above. If the
@@ -639,7 +644,8 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                 {
                     gatewayPaymentId: razorpayPaymentId,
                     gatewaySignature: razorpaySignature,
-                    updatedById: userId
+                    updatedById: userId,
+                    paidAt
                 },
                 { transaction }
             );
@@ -685,7 +691,7 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
             // null here, it can be backfilled later; the activation above has
             // already committed regardless.
             try {
-                await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, new Date());
+                await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, paidAt);
             } catch (invoiceError) {
                 errorLogger.error(invoiceError);
             }
@@ -865,6 +871,9 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
     if (paymentTransaction.status === 'success') return;
 
     const transaction = await sequelize.transaction();
+    // Shared with assignInvoiceNumber below — see the same reasoning in
+    // verifyCheckoutPayment.
+    const paidAt = new Date();
     let claimed;
     try {
         claimed = await subscriptionPaymentTransactionRepository.markSuccess(
@@ -873,7 +882,8 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
                 gatewayPaymentId,
                 gatewaySignature: null,
                 paymentMethod,
-                updatedById: paymentTransaction.user_id
+                updatedById: paymentTransaction.user_id,
+                paidAt
             },
             { transaction }
         );
@@ -919,7 +929,7 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
     // Best-effort, same reasoning as verifyCheckoutPayment — must never block
     // or retry-loop the webhook delivery over an invoicing glitch.
     try {
-        await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, new Date());
+        await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, paidAt);
     } catch (invoiceError) {
         errorLogger.error(invoiceError);
     }

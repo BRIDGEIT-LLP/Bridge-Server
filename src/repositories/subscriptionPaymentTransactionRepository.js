@@ -70,8 +70,7 @@ const generateInvoiceNumber = async (year, { transaction } = {}) => {
  * `assignInvoiceNumber` as a separate, best-effort, post-commit step instead —
  * see callers in subscriptionService.js.
  */
-const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, paymentMethod, updatedById }, { transaction } = {}) => {
-    const paidAt = new Date();
+const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, paymentMethod, updatedById, paidAt = new Date() }, { transaction } = {}) => {
     const [updatedCount] = await SubscriptionPaymentTransaction.update(
         {
             status: 'success',
@@ -94,20 +93,38 @@ const markSuccess = async (transactionId, { gatewayPaymentId, gatewaySignature, 
 /**
  * Assigns this transaction its invoice number, in its own independent
  * transaction — deliberately separate from the activation transaction (see
- * markSuccess's comment). Safe to call more than once for the same
- * transaction (the `invoice_number: null` guard makes the UPDATE a no-op if
- * it already has one, so a retry after a transient failure can't double-assign).
+ * markSuccess's comment). Genuinely safe to call any number of times for the
+ * same transaction, including concurrently: the row is locked and checked
+ * FIRST, and the sequence is only ever touched once a number is actually
+ * about to be assigned. (An earlier version of this function generated the
+ * number before checking, so a no-op retry still burned a sequence slot and
+ * left a gap — exactly what matters for a GST-numbered document. The
+ * `FOR UPDATE` lock serializes a genuinely concurrent double-call the same
+ * way the earlier `WHERE invoice_number IS NULL` guard only did for
+ * sequential ones.)
  */
 const assignInvoiceNumber = async (transactionId, paidAt) => {
     const ownTransaction = await sequelize.transaction();
     try {
+        const existing = await SubscriptionPaymentTransaction.findOne({
+            where: { id: transactionId },
+            attributes: ['id', 'invoice_number'],
+            transaction: ownTransaction,
+            lock: ownTransaction.LOCK.UPDATE
+        });
+
+        if (!existing || existing.invoice_number) {
+            await ownTransaction.commit();
+            return null;
+        }
+
         const invoiceNumber = await generateInvoiceNumber(paidAt.getFullYear(), { transaction: ownTransaction });
-        const [updatedCount] = await SubscriptionPaymentTransaction.update(
+        await SubscriptionPaymentTransaction.update(
             { invoice_number: invoiceNumber },
-            { where: { id: transactionId, invoice_number: null }, transaction: ownTransaction }
+            { where: { id: transactionId }, transaction: ownTransaction }
         );
         await ownTransaction.commit();
-        return updatedCount ? invoiceNumber : null;
+        return invoiceNumber;
     } catch (error) {
         await ownTransaction.rollback();
         throw error;

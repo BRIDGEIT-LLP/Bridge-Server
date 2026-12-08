@@ -55,8 +55,10 @@ module.exports = (sequelize) => {
         },
 
         // Only set once this transaction reaches 'success' — pending/failed
-        // transactions never get one. INV-YYYY-NNNN, assigned atomically via
-        // invoice_sequence (see subscriptionPaymentTransactionRepository.markSuccess).
+        // transactions never get one. INV-YYYY-NNNN, assigned as a separate
+        // best-effort step after activation commits (see
+        // subscriptionPaymentTransactionRepository.assignInvoiceNumber), not
+        // inside the same transaction as the activation itself.
         invoice_number: {
             type: DataTypes.STRING(20),
             allowNull: true,
