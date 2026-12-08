@@ -956,6 +956,17 @@ const SUBSCRIPTION_CONFIG = {
     DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE
 };
 
+// Seller-of-record details printed on every invoice. PLACEHOLDER (2026-12-08):
+// matches the App Design prototype's sample text, not a confirmed registered
+// entity — swap for the real registered company name/address/GSTIN before
+// go-live. gstin is deliberately null rather than a fabricated value; the
+// invoice template omits the GSTIN line entirely when this is null.
+const INVOICE_SELLER = {
+    name: 'Bridge Technologies Pvt. Ltd.',
+    address: 'Mumbai',
+    gstin: null
+};
+
 const SUBSCRIPTION_PAYMENT_MESSAGES = {
     KYC_NOT_APPROVED: 'KYC verification must be approved before purchasing a Premium Membership',
     PLAN_PRICE_NOT_CONFIGURED: 'Selected plan does not have a price configured for this billing cycle',
@@ -969,6 +980,10 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     PAYMENT_VERIFY_FAILED: 'Error encountered while verifying the payment',
     INVOICES_FETCH_SUCCESS: 'Payment history fetched successfully',
     INVOICES_FETCH_FAILED: 'Error encountered while fetching payment history',
+    INVOICE_DETAIL_FETCH_SUCCESS: 'Invoice fetched successfully',
+    INVOICE_DETAIL_FETCH_FAILED: 'Error encountered while fetching the invoice',
+    INVOICE_NOT_FOUND: 'No invoice found for this payment, or the payment did not succeed',
+    INVOICE_PDF_GENERATE_FAILED: 'Error encountered while generating the invoice PDF',
     NO_ACTIVE_SUBSCRIPTION_TO_CANCEL: 'No active subscription found to cancel',
     ALREADY_CANCELLED: 'This subscription is already set to cancel at the end of the current period',
     CANCEL_SUCCESS: 'Your membership will not renew after the current period ends',
@@ -1058,7 +1073,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, USER_ROLES_CODE, ADMIN_ROLES_CODE,
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
     DEAL_ROOM_TERM_SHEET_MESSAGES, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
-    SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG, NOTIFICATION_MESSAGES,
+    SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG, INVOICE_SELLER, NOTIFICATION_MESSAGES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,
     ADMIN_PROFILE_MESSAGES, ROLE_SWITCH_MESSAGES, ADMIN_USER_DETAIL_MESSAGES, LOGIN_LOCKOUT_LIMITS,

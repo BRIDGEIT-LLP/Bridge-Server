@@ -18,7 +18,7 @@ const subscriptoinRepository = require('../repositories/subscriptoinRepository')
 const { errorLogger } = require('../configs/logger');
 const { razorpayClient, razorpayWebhookSecret } = require('../configs/razorpay');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, SUBSCRIPTION_CONFIG, KYC_STATUS } = require('../utils/constant');
+const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, SUBSCRIPTION_CONFIG, KYC_STATUS, INVOICE_SELLER } = require('../utils/constant');
 
 /**
  * Constant-time signature comparison — a plain `!==` on two hex digests leaks
@@ -516,6 +516,9 @@ const createCheckoutOrder = async ({ planId, userId, companyId, referralCode }) 
                     company_id: companyId,
                     plan_id: plan.id,
                     amount: totalAmount,
+                    base_amount: baseAmount,
+                    gst_amount: gstAmount,
+                    gst_percent_applied: Number(plan.gst_percent),
                     currency: 'INR',
                     billing_cycle: billingCycle,
                     payment_gateway: 'razorpay',
@@ -702,9 +705,9 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
 
 /**
  * Full payment history for the authenticated user+company — backs the
- * "History and invoices" table (FRD §3.9/S31). No PDF/invoice-number
- * generation yet (open question, plan §8 Q5); this returns the raw
- * transaction ledger.
+ * "History and invoices" table (FRD §3.9/S31). invoice_number is null for
+ * any row that never succeeded (pending/failed/refunded) — the frontend
+ * should only offer the invoice detail/PDF link when it's present.
  */
 const getInvoices = async ({ userId, companyId }) => {
     try {
@@ -712,9 +715,12 @@ const getInvoices = async ({ userId, companyId }) => {
 
         const data = transactions.map((tx) => ({
             transaction_id: tx.id,
+            invoice_number: tx.invoice_number,
             plan_name: tx.plan?.plan_name ?? null,
             billing_cycle: tx.billing_cycle,
             amount: Number(tx.amount),
+            base_amount: tx.base_amount !== null ? Number(tx.base_amount) : null,
+            gst_amount: tx.gst_amount !== null ? Number(tx.gst_amount) : null,
             currency: tx.currency,
             status: tx.status,
             payment_method: tx.payment_method,
@@ -731,6 +737,56 @@ const getInvoices = async ({ userId, companyId }) => {
         errorLogger.error(error);
         return ServiceResponse.error({
             message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICES_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * Full detail for a single invoice — "Billed to", line items and totals —
+ * backing the invoice detail modal and the PDF download. Scoped to the
+ * requesting user+company; only a successful transaction has an invoice.
+ */
+const getInvoiceDetail = async ({ transactionId, userId, companyId }) => {
+    try {
+        const tx = await subscriptionPaymentTransactionRepository.findTransactionForInvoice(transactionId, userId, companyId);
+
+        if (!tx || !tx.invoice_number) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICE_NOT_FOUND,
+                statusCode: 404
+            });
+        }
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICE_DETAIL_FETCH_SUCCESS,
+            data: {
+                invoice_number: tx.invoice_number,
+                paid_at: tx.paid_at ? format(tx.paid_at, 'dd MMM yyyy') : null,
+                seller: INVOICE_SELLER,
+                billed_to: {
+                    company_name: tx.company?.company_name ?? null,
+                    address: tx.company?.kyc_address ?? null
+                },
+                // "Founding membership" is the same fixed marketing label used
+                // unconditionally for every paying (non-trial) member elsewhere —
+                // PaymentConfirmedScreen's "You're a founding member" and the
+                // Membership screen's header — not the raw plan_name. An invoice
+                // only ever exists for a successful payment, never a trial, so this
+                // label always applies here.
+                description: `Founding membership, ${tx.billing_cycle}`,
+                base_amount: Number(tx.base_amount ?? 0),
+                gst_percent_applied: tx.gst_percent_applied !== null ? Number(tx.gst_percent_applied) : null,
+                gst_amount: Number(tx.gst_amount ?? 0),
+                total_amount: Number(tx.amount),
+                currency: tx.currency
+            },
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICE_DETAIL_FETCH_FAILED,
             statusCode: 500
         });
     }
@@ -1111,6 +1167,7 @@ module.exports = {
     createCheckoutOrder,
     verifyCheckoutPayment,
     getInvoices,
+    getInvoiceDetail,
     cancelSubscription,
     handleRazorpayWebhook,
     checkWriteRestriction,
