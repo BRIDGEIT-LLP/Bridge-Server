@@ -2,7 +2,7 @@
 
 /**
  * A B2B term-sheet confirmation — one row per deal room, written the moment the room
- * moves Negotiation -> Due Diligence via the standard Request-Next-Stage / Accept flow.
+ * moves Negotiation -> Closed via the standard Request-Next-Stage / Accept flow.
  * It snapshots which term sheet version was final at that point (`confirmed_term_sheet_id`)
  * and records the two-party consent implicit in that flow: one participant requested the
  * transition, the other accepted it. No separate "confirm" button or window — the accept

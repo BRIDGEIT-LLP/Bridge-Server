@@ -121,13 +121,15 @@ const getMatches = async (profileId, userRole) => {
                 short_bio: candidate.short_bio,
                 country: candidate.country,
                 continent: candidate.continent,
+                state: candidate.state,
                 primary_sector: candidate.primary_sector,
                 linkedin_profile_url: candidate.linkedin_profile_url,
                 linkedin_url: candidate.linkedin_profile_url, // alias for convenience
                 company_website_url: candidate.company_website_url,
                 company_email: candidate.company_email,
                 country_code: candidate.country_code,
-                mobile_number: candidate.mobile_number
+                mobile_number: candidate.mobile_number,
+                created_at: candidate.created_at
             };
 
             // Role-specific fields (from database model)
