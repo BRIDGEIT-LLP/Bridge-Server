@@ -67,7 +67,7 @@ const updateTermSheet = async ({ dealRoomId, userId, ...formFields }) => {
         }
 
         // Term sheet edits are only allowed while the deal is actively being
-        // negotiated — once it advances to Due Diligence (or beyond), the sheet
+        // negotiated — once it advances to Closed, the sheet
         // becomes read-only for both parties.
         if (dealRoom.stage !== DEAL_ROOM_STAGES.NEGOTIATION) {
             return ServiceResponse.error({ message: DEAL_ROOM_TERM_SHEET_MESSAGES.NOT_NEGOTIATION_STAGE, statusCode: 400 });

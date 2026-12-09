@@ -9,7 +9,7 @@ const findByDealRoomId = async (dealRoomId, { transaction } = {}) => {
     });
 };
 
-// One row per deal room: create it on the first Negotiation -> Due Diligence
+// One row per deal room: create it on the first Negotiation -> Closed
 // confirmation, overwrite it if the transition ever happens again.
 const recordConfirmation = async (dealRoomId, { confirmedTermSheetId, requestedByUserId, acceptedByUserId, confirmedAt }, { transaction } = {}) => {
     const existing = await DealRoomB2BConfirmation.findOne({ where: { deal_room_id: dealRoomId }, transaction });
