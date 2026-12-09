@@ -28,6 +28,14 @@ const verifyCheckoutPaymentSchema = Joi.object({
     })
 });
 
+const markCheckoutFailedSchema = Joi.object({
+    razorpay_order_id: Joi.string().required().messages({
+        'string.base': 'razorpay_order_id must be a string',
+        'any.required': 'razorpay_order_id is required'
+    }),
+    reason: Joi.string().trim().max(255).optional().allow('', null)
+});
+
 const validate = (schema) => (req, res, next) => {
     const { error } = schema.validate(req.body, { abortEarly: false });
     if (error) {
@@ -37,4 +45,4 @@ const validate = (schema) => (req, res, next) => {
     next();
 };
 
-module.exports = { createCheckoutOrderSchema, verifyCheckoutPaymentSchema, validate };
+module.exports = { createCheckoutOrderSchema, verifyCheckoutPaymentSchema, markCheckoutFailedSchema, validate };

@@ -720,6 +720,45 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
 };
 
 /**
+ * Marks a pending checkout as failed from the client itself — Razorpay's
+ * payment.failed webhook is the authoritative source, but it only fires for
+ * an actual declined payment attempt; a user who simply closes the Checkout.js
+ * modal without attempting payment (or whose browser never gets a webhook,
+ * e.g. this project's local/dev setups) would otherwise leave the transaction
+ * at 'pending' forever, showing as "pending" in invoice history indefinitely.
+ * Idempotent and scoped to the requesting user+company (same reasoning as
+ * findPendingByGatewayOrderId) — a no-op if the transaction already resolved
+ * to success (the webhook/verify-call race won) or doesn't exist/isn't theirs.
+ */
+const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason }) => {
+    try {
+        const paymentTransaction = await subscriptionPaymentTransactionRepository.findPendingByGatewayOrderId(
+            razorpayOrderId,
+            userId,
+            companyId
+        );
+
+        if (paymentTransaction && paymentTransaction.status === 'pending') {
+            await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
+                failureReason: reason || 'Cancelled by user',
+                updatedById: userId
+            });
+        }
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_FAILED_ACK_SUCCESS,
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_FAILED_ACK_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
  * Full payment history for the authenticated user+company — backs the
  * "History and invoices" table (FRD §3.9/S31). invoice_number is null for
  * any row that never succeeded (pending/failed/refunded) — the frontend
@@ -1194,6 +1233,7 @@ module.exports = {
     findActivePrememiumSubscription,
     createCheckoutOrder,
     verifyCheckoutPayment,
+    markCheckoutFailed,
     getInvoices,
     getInvoiceDetail,
     cancelSubscription,

@@ -978,6 +978,8 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     SIGNATURE_INVALID: 'Payment signature verification failed',
     PAYMENT_VERIFY_SUCCESS: 'Payment verified and subscription activated successfully',
     PAYMENT_VERIFY_FAILED: 'Error encountered while verifying the payment',
+    PAYMENT_FAILED_ACK_SUCCESS: 'Payment failure recorded',
+    PAYMENT_FAILED_ACK_FAILED: 'Error encountered while recording the payment failure',
     INVOICES_FETCH_SUCCESS: 'Payment history fetched successfully',
     INVOICES_FETCH_FAILED: 'Error encountered while fetching payment history',
     INVOICE_DETAIL_FETCH_SUCCESS: 'Invoice fetched successfully',
