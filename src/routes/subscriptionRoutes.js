@@ -31,6 +31,12 @@ router.get('/my', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_MY_SUB
 // GET /api/v1/subscriptions/invoices — fetch the authenticated user's payment history
 router.get('/invoices', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_INVOICES), subscriptionController.getInvoices);
 
+// GET /api/v1/subscriptions/invoices/:transactionId — full detail for one invoice
+router.get('/invoices/:transactionId', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_INVOICES), subscriptionController.getInvoiceDetail);
+
+// GET /api/v1/subscriptions/invoices/:transactionId/pdf — download that invoice as a PDF
+router.get('/invoices/:transactionId/pdf', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_INVOICES), subscriptionController.downloadInvoicePdf);
+
 // POST /api/v1/subscriptions/cancel — stop auto-renewal at the end of the current period
 router.post('/cancel', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.CANCEL_SUBSCRIPTION), subscriptionController.cancelSubscription);
 

@@ -2,6 +2,7 @@
 
 const { errorLogger } = require('../configs/logger');
 const subscriptionService = require('../services/subscriptionService');
+const { generateInvoicePdf } = require('../services/invoicePdfService');
 const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 
@@ -233,6 +234,83 @@ const getInvoices = async (req, res) => {
     }
 };
 
+const parseTransactionId = (req, res) => {
+    const transactionId = Number(req.params.transactionId);
+    if (!Number.isInteger(transactionId) || transactionId <= 0) {
+        HttpResponse.error(res, { message: 'transactionId must be a positive integer', statusCode: 400 });
+        return null;
+    }
+    return transactionId;
+};
+
+/**
+ * GET /api/v1/subscriptions/invoices/:transactionId
+ * Full detail for a single invoice (seller, billed-to, line items, totals).
+ */
+const getInvoiceDetail = async (req, res) => {
+    try {
+        const transactionId = parseTransactionId(req, res);
+        if (transactionId === null) return;
+
+        const result = await subscriptionService.getInvoiceDetail({
+            transactionId,
+            userId: req.userId,
+            companyId: req.companyId
+        });
+
+        if (!result.success) {
+            return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICE_DETAIL_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * GET /api/v1/subscriptions/invoices/:transactionId/pdf
+ * Streams the invoice as a downloadable PDF, generated on-demand from the
+ * same data as getInvoiceDetail — no PDF is stored; nothing to clean up if
+ * the seller details or layout ever change.
+ */
+const downloadInvoicePdf = async (req, res) => {
+    try {
+        const transactionId = parseTransactionId(req, res);
+        if (transactionId === null) return;
+
+        const result = await subscriptionService.getInvoiceDetail({
+            transactionId,
+            userId: req.userId,
+            companyId: req.companyId
+        });
+
+        if (!result.success) {
+            return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
+        }
+
+        const pdfBuffer = await generateInvoicePdf(result.data);
+
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${result.data.invoice_number}.pdf"`);
+        return res.send(pdfBuffer);
+    } catch (error) {
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICE_PDF_GENERATE_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
 /**
  * POST /api/v1/subscriptions/cancel
  * Flags the authenticated user's active subscription to stop renewing at
@@ -381,6 +459,8 @@ module.exports = {
     createCheckoutOrder,
     verifyCheckoutPayment,
     getInvoices,
+    getInvoiceDetail,
+    downloadInvoicePdf,
     cancelSubscription,
     handleWebhook,
     getReferral,
