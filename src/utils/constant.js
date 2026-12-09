@@ -699,8 +699,8 @@ const DEAL_ROOM_MESSAGES = {
 
 const DEAL_ROOM_STAGES = {
     INITIAL_CONNECTION: 'Initial Connection',
-    NEGOTIATION: 'Negotiation',
     DUE_DILIGENCE: 'Due Diligence',
+    NEGOTIATION: 'Negotiation',
     CLOSED: 'Closed'
 };
 

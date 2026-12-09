@@ -315,12 +315,12 @@ const respondStageUpdate = async ({ dealRoomId, requestId, decision, respondedBy
                 transaction
             });
 
-            // B2B term-sheet confirmation: accepting a Negotiation -> Due Diligence move
+            // B2B term-sheet confirmation: accepting a Negotiation -> Closed move
             // locks in the current term sheet as the agreed/final version (one party
             // requested, the other accepted — that mutual consent IS the confirmation).
             // Scopes naturally to B2B rooms since only they have a term sheet.
             if (stageRequest.current_stage === DEAL_ROOM_STAGES.NEGOTIATION
-                && stageRequest.requested_stage === DEAL_ROOM_STAGES.DUE_DILIGENCE) {
+                && stageRequest.requested_stage === DEAL_ROOM_STAGES.CLOSED) {
                 const termSheet = await dealRoomTermSheetRepository.findLatestByDealRoomId(dealRoomId);
                 await dealRoomB2BConfirmationRepository.recordConfirmation(dealRoomId, {
                     confirmedTermSheetId: termSheet ? termSheet.id : null,
