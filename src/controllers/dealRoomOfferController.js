@@ -48,6 +48,22 @@ const getAllOffers = async (req, res, next) => {
     }
 };
 
+const getMyOffers = async (req, res, next) => {
+    try {
+        const { userId } = req;
+        const result = await dealRoomOfferService.getMyOffers(userId);
+
+        if (!result.success) {
+            return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
+        }
+
+        return HttpResponse.success(res, { data: result.data, message: result.message, statusCode: result.statusCode });
+    } catch (error) {
+        errorLogger.error(error);
+        next(error);
+    }
+};
+
 const getCurrentOffer = async (req, res, next) => {
     try {
         const { dealRoomId } = req.params;
@@ -90,4 +106,4 @@ const getDraft = async (req, res, next) => {
     }
 };
 
-module.exports = { getOfferThread, getAllOffers, getCurrentOffer, getDraft };
+module.exports = { getOfferThread, getAllOffers, getMyOffers, getCurrentOffer, getDraft };

@@ -1,6 +1,7 @@
 'use strict';
 
-const { DealRoomOffer, User } = require('../models');
+const { Op } = require('sequelize');
+const { DealRoomOffer, User, Company } = require('../models');
 const { DEAL_ROOM_OFFER_STATUS } = require('../utils/constant');
 
 // Minimal name-only user joins for display — shared by every read used to render
@@ -65,6 +66,27 @@ const findAllByDealRoomId = async (dealRoomId) => {
             is_deleted: false
         },
         include: OFFER_USER_INCLUDES,
+        order: [['created_at', 'ASC']]
+    });
+};
+
+// Every non-draft offer the user is a party to — made by them, received by them, or a
+// counter in either direction (a counter flips offered_by/recipient, so both columns are
+// checked). Drafts are private working copies and are excluded. Oldest first, so each
+// thread's rows stay in version order; company names are joined so the caller can label
+// the counterparty without a second lookup.
+const findAllForUser = async (userId) => {
+    return await DealRoomOffer.findAll({
+        where: {
+            is_deleted: false,
+            status: { [Op.ne]: DEAL_ROOM_OFFER_STATUS.DRAFT },
+            [Op.or]: [{ offered_by_user_id: userId }, { recipient_user_id: userId }]
+        },
+        include: [
+            ...OFFER_USER_INCLUDES,
+            { model: Company, as: 'offeredByCompany', attributes: ['id', 'company_name'] },
+            { model: Company, as: 'recipientCompany', attributes: ['id', 'company_name'] }
+        ],
         order: [['created_at', 'ASC']]
     });
 };
@@ -138,6 +160,7 @@ module.exports = {
     findDraftByUserId,
     findThreadByRootId,
     findAllByDealRoomId,
+    findAllForUser,
     findLatestByDealRoomId,
     updateDraft,
     promoteDraftToPending,

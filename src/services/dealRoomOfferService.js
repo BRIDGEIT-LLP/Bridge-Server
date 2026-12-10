@@ -427,6 +427,19 @@ const getAllOfferThreads = async (dealRoomId, userId) => {
     }
 };
 
+// Offers page — every offer (given, received or countered) the logged-in user is a party
+// to, across all their deal rooms. Scoped by user id in the query itself, so no other
+// user's offers can leak through.
+const getMyOffers = async (userId) => {
+    try {
+        const offers = await dealRoomOfferRepository.findAllForUser(userId);
+        return ServiceResponse.success({ data: offers, message: DEAL_ROOM_OFFER_MESSAGES.FETCH_SUCCESS, statusCode: 200 });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.FETCH_FAILED, statusCode: 500 });
+    }
+};
+
 // The one actionable offer right now: the Pending row if the negotiation is live,
 // otherwise the latest row (Accepted/Rejected/Draft) so the UI can show the outcome.
 const getCurrentOffer = async (dealRoomId, userId) => {
@@ -474,6 +487,7 @@ module.exports = {
     counterOffer,
     getOfferThread,
     getAllOfferThreads,
+    getMyOffers,
     getCurrentOffer,
     getDraft
 };
