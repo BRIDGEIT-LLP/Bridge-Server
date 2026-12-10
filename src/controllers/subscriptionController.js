@@ -202,6 +202,48 @@ const verifyCheckoutPayment = async (req, res) => {
 };
 
 /**
+ * POST /api/v1/subscriptions/checkout/fail
+ * Body: { razorpay_order_id, reason? }
+ * Called by the frontend when Checkout.js reports a failed payment attempt or
+ * the user closes the modal without paying — marks the still-pending
+ * transaction as failed so it doesn't sit at "pending" waiting on a webhook
+ * that may never arrive (e.g. the user never attempted a payment at all).
+ */
+const markCheckoutFailed = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+        const { razorpay_order_id, reason, attempted } = req.body;
+
+        const result = await subscriptionService.markCheckoutFailed({
+            razorpayOrderId: razorpay_order_id,
+            userId,
+            companyId,
+            reason: reason || null,
+            attempted: !!attempted
+        });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_FAILED_ACK_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
  * GET /api/v1/subscriptions/invoices
  * Returns the authenticated user's full payment transaction history.
  */
@@ -458,6 +500,7 @@ module.exports = {
     getUserSubscription,
     createCheckoutOrder,
     verifyCheckoutPayment,
+    markCheckoutFailed,
     getInvoices,
     getInvoiceDetail,
     downloadInvoicePdf,
