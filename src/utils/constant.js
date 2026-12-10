@@ -951,6 +951,10 @@ const SUBSCRIPTION_PLAN_MESSAGES = {
 const SUBSCRIPTION_CONFIG = {
     REFERRAL_FREE_DAYS: 30,
     GRACE_PERIOD_HOURS: 48,
+    // Matches the frontend's own "Expiring Soon"/"Renew now" threshold for an
+    // active (non-trial) membership (FRD §3.9) — must stay in sync with
+    // MembershipScreen.tsx's `isActiveExpiringSoon` (daysRemaining <= 7).
+    EARLY_RENEWAL_WINDOW_DAYS: 7,
     // Fallback used only if the configured trial-days value is missing/invalid —
     // matches the existing free-tier trial default (TRIAL_DAYS_LIMITS.FREE).
     DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE

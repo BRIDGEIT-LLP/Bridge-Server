@@ -459,12 +459,23 @@ const createCheckoutOrder = async ({ planId, userId, companyId, referralCode }) 
         // API call bypasses the frontend's disabled Monthly card entirely.
         // Scoped to 'active' only: grace/suspended renewal ("Update payment"/
         // "Renew") deliberately re-pays the exact same plan_id and must keep working.
+        //
+        // Within EARLY_RENEWAL_WINDOW_DAYS of end_date, a same-cycle purchase is
+        // allowed through — this is the FRD §3.9 "Renew now" button shown on the
+        // active-and-expiring-soon banner (MembershipScreen's isActiveExpiringSoon),
+        // which legitimately re-buys the exact same plan/cycle before it lapses.
+        // Blocking that unconditionally would have been a regression of existing,
+        // FRD-required renew functionality, not just a fix for the reported bug.
         const activeSubscription = await subscriptionRepository.getActiveSubscription(userId, companyId);
         if (activeSubscription && activeSubscription.billing_cycle === billingCycle) {
-            return ServiceResponse.error({
-                message: SUBSCRIPTION_PAYMENT_MESSAGES.ALREADY_ON_THIS_CYCLE,
-                statusCode: 400
-            });
+            const daysUntilEnd = Math.ceil((new Date(activeSubscription.end_date) - Date.now()) / (24 * 60 * 60 * 1000));
+            const withinRenewalWindow = daysUntilEnd <= SUBSCRIPTION_CONFIG.EARLY_RENEWAL_WINDOW_DAYS;
+            if (!withinRenewalWindow) {
+                return ServiceResponse.error({
+                    message: SUBSCRIPTION_PAYMENT_MESSAGES.ALREADY_ON_THIS_CYCLE,
+                    statusCode: 400
+                });
+            }
         }
 
         const price = billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly;
