@@ -382,22 +382,29 @@ const applyReferralCreditIfEligible = async (referredUserId) => {
  * Called from the same two places `applyReferralCreditIfEligible` is.
  *
  * A credit is created as 'pending' the moment the referred user *starts* a
- * checkout with this referrer's code (see `redeemReferralCodeIfEligible`) —
- * not once they've actually paid. So unlike `applyReferralCreditIfEligible`
+ * checkout with this referrer's code (see `redeemReferralCodeIfEligible`,
+ * which allows redeeming on ANY checkout, not just a first one — it only
+ * blocks a second code for the same user, not a code entered well after
+ * they're already a paying customer). So unlike `applyReferralCreditIfEligible`
  * (which only ever runs right after the referred user's own successful
- * payment), this function can't assume the oldest pending row was actually
- * earned: it must independently confirm the referred user has at least one
- * successful payment before applying it, and skip over (not touch) any
- * still-pending row where they don't, so a later, already-earned credit
- * isn't blocked by an earlier one that's still just an abandoned checkout.
+ * payment and requires that to be their very first — `successfulCount !== 1`),
+ * this function can't just check "has paid at least once, ever": a user who
+ * already made a purchase and only then entered a friend's code on a later
+ * checkout would satisfy ">= 1" despite not being a genuine first-payment
+ * referral, over-crediting the referrer for something that doesn't meet
+ * FRD §3.7's "upon the referred user's first successful payment". A credit
+ * only counts as earned if it was redeemed before the referred user's first
+ * successful payment (comparing the credit's `created_at` to that payment's
+ * `paid_at` is the only reliable signal, since `countSuccessfulByUser` alone
+ * can no longer tell "first" from "nth" once renewals have happened since).
  */
 const applyOwnPendingReferralCreditAsReferrer = async (userId, companyId, subscriptionId) => {
     const candidates = await subscriptionReferralCreditRepository.listPendingForReferrer(userId);
     let credit = null;
     for (const candidate of candidates) {
         // eslint-disable-next-line no-await-in-loop -- sequential by design, bails on the first earned credit
-        const referredPaidCount = await subscriptionPaymentTransactionRepository.countSuccessfulByUser(candidate.referred_user_id);
-        if (referredPaidCount >= 1) {
+        const earliestPaidAt = await subscriptionPaymentTransactionRepository.findEarliestSuccessfulPaidAt(candidate.referred_user_id);
+        if (earliestPaidAt && candidate.created_at <= earliestPaidAt) {
             credit = candidate;
             break;
         }

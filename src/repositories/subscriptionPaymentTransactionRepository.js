@@ -207,6 +207,22 @@ const countSuccessfulByUser = async (userId) => {
 };
 
 /**
+ * The `paid_at` of this user's earliest successful payment, or null if
+ * they've never paid — used alongside a referral credit's `created_at` to
+ * confirm the credit was actually redeemed before (not after) that first
+ * payment, not just that the user happens to have paid at some point since
+ * (see `applyOwnPendingReferralCreditAsReferrer` in subscriptionService.js).
+ */
+const findEarliestSuccessfulPaidAt = async (userId) => {
+    const tx = await SubscriptionPaymentTransaction.findOne({
+        where: { user_id: userId, status: 'success', is_deleted: false },
+        attributes: ['paid_at'],
+        order: [['paid_at', 'ASC']]
+    });
+    return tx?.paid_at ?? null;
+};
+
+/**
  * Total successful revenue, all-time and for the given month-start — backs
  * the admin revenue summary. A single aggregate query rather than two, since
  * both numbers come off the same `status='success'` row set.
@@ -269,6 +285,7 @@ module.exports = {
     markSuccess,
     markFailed,
     countSuccessfulByUser,
+    findEarliestSuccessfulPaidAt,
     getRevenueSummary,
     listTransactions,
     findTransactionForInvoice
