@@ -887,7 +887,9 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, 
  * Full payment history for the authenticated user+company — backs the
  * "History and invoices" table (FRD §3.9/S31). invoice_number is null for
  * any row that never succeeded (pending/failed/refunded) — the frontend
- * should only offer the invoice detail/PDF link when it's present.
+ * should only offer the invoice detail/PDF link when it's present. Same
+ * reasoning for from_date/to_date: only a 'success' row shows the real
+ * billing period; anything else is null.
  */
 const getInvoices = async ({ userId, companyId }) => {
     try {
@@ -907,10 +909,16 @@ const getInvoices = async ({ userId, companyId }) => {
             paid_at: tx.paid_at ? format(tx.paid_at, 'dd MMM yyyy') : null,
             created_at: format(tx.created_at, 'dd MMM yyyy'),
             // The billing period this row's plan covers — known from checkout
-            // (see createCheckoutOrder), so these are set even for a still-pending
-            // or failed transaction, unlike `paid_at`.
-            from_date: tx.subscription?.start_date ? format(tx.subscription.start_date, 'dd MMM yyyy') : null,
-            to_date: tx.subscription?.end_date ? format(tx.subscription.end_date, 'dd MMM yyyy') : null
+            // (see createCheckoutOrder), so it's set on the linked subscription
+            // row even for a still-pending or failed transaction. But FRD §3.9
+            // doesn't say what to show for a row that never actually succeeded,
+            // and showing the real period would read as "you held this
+            // membership" for a cycle the user never actually paid for — so
+            // only a 'success' row gets real dates; anything else shows null
+            // (rendered as "—" by the frontend), same as it already does for
+            // invoice_number.
+            from_date: tx.status === 'success' && tx.subscription?.start_date ? format(tx.subscription.start_date, 'dd MMM yyyy') : null,
+            to_date: tx.status === 'success' && tx.subscription?.end_date ? format(tx.subscription.end_date, 'dd MMM yyyy') : null
         }));
 
         return ServiceResponse.success({
