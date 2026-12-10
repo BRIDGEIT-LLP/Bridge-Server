@@ -756,7 +756,7 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
  * findPendingByGatewayOrderId) — a no-op if the transaction already resolved
  * to success (the webhook/verify-call race won) or doesn't exist/isn't theirs.
  */
-const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason }) => {
+const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, attempted }) => {
     try {
         const paymentTransaction = await subscriptionPaymentTransactionRepository.findPendingByGatewayOrderId(
             razorpayOrderId,
@@ -765,10 +765,22 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason }
         );
 
         if (paymentTransaction && paymentTransaction.status === 'pending') {
-            await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
-                failureReason: reason || 'Cancelled by user',
-                updatedById: userId
-            });
+            if (attempted) {
+                // A genuine declined/failed payment attempt (Razorpay's own
+                // payment.failed event) — same effects as the webhook would have
+                // applied, so a fast client report can't silently skip the
+                // "Payment failed" notification or grace-period escalation just
+                // because it beat the webhook to marking this transaction failed.
+                await applyPaymentFailureEscalation(paymentTransaction, reason || 'Payment failed');
+            } else {
+                // The user closed the checkout without ever attempting a payment —
+                // nothing was actually declined, so no notification or grace-period
+                // escalation; just record that this order didn't go through.
+                await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
+                    failureReason: reason || 'Cancelled by user',
+                    updatedById: userId
+                });
+            }
         }
 
         return ServiceResponse.success({
@@ -1001,21 +1013,29 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
 };
 
 /**
- * Marks a still-pending transaction as failed from a payment.failed webhook,
- * and — if this was a renewal attempt against an already-active-or-grace
+ * Marks `paymentTransaction` failed (caller has already confirmed it's still
+ * 'pending') and, if it actually won that write, sends the "Payment failed"
+ * notification and — for a renewal against an already-active-or-grace
  * subscription — advances the failure/grace state machine (FRD §3.4):
  * increments failed_attempt_count, and on the 2nd consecutive failure,
  * soft-locks that subscription into 'grace' for 48h.
+ *
+ * Shared by the webhook's payment.failed handler and the client-reported
+ * "payment declined" path (markCheckoutFailed) — whichever one actually wins
+ * the race to mark the transaction failed is the one that should carry these
+ * effects, so a fast client report can no longer silently starve the webhook
+ * (or vice versa) of the notification and grace-period escalation.
  */
-const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason }) => {
-    const paymentTransaction = await subscriptionPaymentTransactionRepository.findByGatewayOrderId(gatewayOrderId);
-
-    if (!paymentTransaction || paymentTransaction.status !== 'pending') return;
-
-    await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
+const applyPaymentFailureEscalation = async (paymentTransaction, failureReason) => {
+    const updatedCount = await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
         failureReason,
         updatedById: paymentTransaction.user_id
     });
+
+    // Lost the race — e.g. a verify/webhook success landed between the
+    // caller's own pending-check and this update. Nothing to notify or
+    // escalate for a payment that didn't actually end up failed.
+    if (!updatedCount) return;
 
     await notificationService.notifyUser({
         userId: paymentTransaction.user_id,
@@ -1065,6 +1085,12 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
             data: { subscription_id: currentSubscription.id, grace_period_ends_at: graceEndsAt }
         });
     }
+};
+
+const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason }) => {
+    const paymentTransaction = await subscriptionPaymentTransactionRepository.findByGatewayOrderId(gatewayOrderId);
+    if (!paymentTransaction || paymentTransaction.status !== 'pending') return;
+    await applyPaymentFailureEscalation(paymentTransaction, failureReason);
 };
 
 /**

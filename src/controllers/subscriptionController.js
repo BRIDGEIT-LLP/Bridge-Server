@@ -213,13 +213,14 @@ const markCheckoutFailed = async (req, res) => {
     try {
         const userId = req.userId;
         const companyId = req.companyId;
-        const { razorpay_order_id, reason } = req.body;
+        const { razorpay_order_id, reason, attempted } = req.body;
 
         const result = await subscriptionService.markCheckoutFailed({
             razorpayOrderId: razorpay_order_id,
             userId,
             companyId,
-            reason: reason || null
+            reason: reason || null,
+            attempted: !!attempted
         });
 
         if (!result.success) {

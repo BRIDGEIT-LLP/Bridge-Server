@@ -29,11 +29,16 @@ const verifyCheckoutPaymentSchema = Joi.object({
 });
 
 const markCheckoutFailedSchema = Joi.object({
-    razorpay_order_id: Joi.string().required().messages({
+    razorpay_order_id: Joi.string().trim().max(255).required().messages({
         'string.base': 'razorpay_order_id must be a string',
         'any.required': 'razorpay_order_id is required'
     }),
-    reason: Joi.string().trim().max(255).optional().allow('', null)
+    reason: Joi.string().trim().max(255).optional().allow('', null),
+    // Distinguishes a genuine declined/failed payment attempt (Razorpay's
+    // payment.failed event) from a bare modal dismiss with no attempt made —
+    // only the former should notify the user and escalate the grace-period
+    // failure count (see subscriptionService.markCheckoutFailed).
+    attempted: Joi.boolean().optional()
 });
 
 const validate = (schema) => (req, res, next) => {
