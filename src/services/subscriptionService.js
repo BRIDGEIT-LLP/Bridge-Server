@@ -380,9 +380,28 @@ const applyReferralCreditIfEligible = async (referredUserId) => {
  * their next billing cycle", so the right moment to retry is whenever this
  * user's own subscription next activates (a fresh purchase or a renewal).
  * Called from the same two places `applyReferralCreditIfEligible` is.
+ *
+ * A credit is created as 'pending' the moment the referred user *starts* a
+ * checkout with this referrer's code (see `redeemReferralCodeIfEligible`) —
+ * not once they've actually paid. So unlike `applyReferralCreditIfEligible`
+ * (which only ever runs right after the referred user's own successful
+ * payment), this function can't assume the oldest pending row was actually
+ * earned: it must independently confirm the referred user has at least one
+ * successful payment before applying it, and skip over (not touch) any
+ * still-pending row where they don't, so a later, already-earned credit
+ * isn't blocked by an earlier one that's still just an abandoned checkout.
  */
 const applyOwnPendingReferralCreditAsReferrer = async (userId, companyId, subscriptionId) => {
-    const credit = await subscriptionReferralCreditRepository.findOldestPendingForReferrer(userId);
+    const candidates = await subscriptionReferralCreditRepository.listPendingForReferrer(userId);
+    let credit = null;
+    for (const candidate of candidates) {
+        // eslint-disable-next-line no-await-in-loop -- sequential by design, bails on the first earned credit
+        const referredPaidCount = await subscriptionPaymentTransactionRepository.countSuccessfulByUser(candidate.referred_user_id);
+        if (referredPaidCount >= 1) {
+            credit = candidate;
+            break;
+        }
+    }
     if (!credit) return;
 
     const transaction = await sequelize.transaction();
