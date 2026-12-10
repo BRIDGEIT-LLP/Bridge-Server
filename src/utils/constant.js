@@ -951,6 +951,10 @@ const SUBSCRIPTION_PLAN_MESSAGES = {
 const SUBSCRIPTION_CONFIG = {
     REFERRAL_FREE_DAYS: 30,
     GRACE_PERIOD_HOURS: 48,
+    // Matches the frontend's own "Expiring Soon"/"Renew now" threshold for an
+    // active (non-trial) membership (FRD §3.9) — must stay in sync with
+    // MembershipScreen.tsx's `isActiveExpiringSoon` (daysRemaining <= 7).
+    EARLY_RENEWAL_WINDOW_DAYS: 7,
     // Fallback used only if the configured trial-days value is missing/invalid —
     // matches the existing free-tier trial default (TRIAL_DAYS_LIMITS.FREE).
     DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE
@@ -970,6 +974,7 @@ const INVOICE_SELLER = {
 const SUBSCRIPTION_PAYMENT_MESSAGES = {
     KYC_NOT_APPROVED: 'KYC verification must be approved before purchasing a Premium Membership',
     PLAN_PRICE_NOT_CONFIGURED: 'Selected plan does not have a price configured for this billing cycle',
+    ALREADY_ON_THIS_CYCLE: 'You already have an active membership on this billing cycle',
     ORDER_CREATE_SUCCESS: 'Payment order created successfully',
     ORDER_CREATE_FAILED: 'Error encountered while creating the payment order',
     GATEWAY_UNREACHABLE: 'Unable to reach the payment gateway. Please try again in a moment.',
@@ -978,6 +983,8 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     SIGNATURE_INVALID: 'Payment signature verification failed',
     PAYMENT_VERIFY_SUCCESS: 'Payment verified and subscription activated successfully',
     PAYMENT_VERIFY_FAILED: 'Error encountered while verifying the payment',
+    PAYMENT_FAILED_ACK_SUCCESS: 'Payment failure recorded',
+    PAYMENT_FAILED_ACK_FAILED: 'Error encountered while recording the payment failure',
     INVOICES_FETCH_SUCCESS: 'Payment history fetched successfully',
     INVOICES_FETCH_FAILED: 'Error encountered while fetching payment history',
     INVOICE_DETAIL_FETCH_SUCCESS: 'Invoice fetched successfully',
