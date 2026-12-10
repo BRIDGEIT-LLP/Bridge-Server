@@ -763,6 +763,13 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         // slow post-commit read here threw, and the generic catch below would have
         // reported PAYMENT_VERIFY_FAILED even though the DB write had succeeded).
         if (claimed) {
+            // Each of these three is an independent best-effort follow-up — its own
+            // try/catch so one failing (e.g. a transient notify error) can never
+            // suppress the other two. They used to share one try/catch, which meant
+            // a throw in the first swallowed the rest for this activation entirely;
+            // a referrer's own pending-credit flush would then just wait for their
+            // next activation instead of running anyway, right now, as it safely
+            // could have.
             try {
                 if (activatedSubscription) {
                     await notificationService.notifyUser({
@@ -774,12 +781,22 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                         data: { subscription_id: activatedSubscription.id, gateway_payment_id: razorpayPaymentId }
                     });
                 }
+            } catch (notifyError) {
+                errorLogger.error(notifyError);
+            }
+
+            try {
                 await applyReferralCreditIfEligible(userId);
+            } catch (referralError) {
+                errorLogger.error(referralError);
+            }
+
+            try {
                 if (activatedSubscription) {
                     await applyOwnPendingReferralCreditAsReferrer(userId, companyId, activatedSubscription.id);
                 }
-            } catch (followUpError) {
-                errorLogger.error(followUpError);
+            } catch (ownReferralError) {
+                errorLogger.error(ownReferralError);
             }
 
             // Same best-effort reasoning as above — a glitch assigning the
@@ -1061,24 +1078,38 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
     if (!claimed) return;
 
     const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
-    if (activatedSubscription) {
-        await notificationService.notifyUser({
-            userId: paymentTransaction.user_id,
-            companyId: paymentTransaction.company_id,
-            type: 'PAYMENT_SUCCESS',
-            title: 'Payment successful',
-            message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
-            data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
-        });
+
+    // Each of these three is an independent best-effort follow-up to an
+    // already-committed payment — its own try/catch so one failing can never
+    // suppress the other two (or, for notifyUser here, propagate uncaught out
+    // of the webhook handler entirely) — same reasoning as verifyCheckoutPayment.
+    try {
+        if (activatedSubscription) {
+            await notificationService.notifyUser({
+                userId: paymentTransaction.user_id,
+                companyId: paymentTransaction.company_id,
+                type: 'PAYMENT_SUCCESS',
+                title: 'Payment successful',
+                message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
+                data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
+            });
+        }
+    } catch (notifyError) {
+        errorLogger.error(notifyError);
     }
 
     try {
         await applyReferralCreditIfEligible(paymentTransaction.user_id);
+    } catch (referralError) {
+        errorLogger.error(referralError);
+    }
+
+    try {
         if (activatedSubscription) {
             await applyOwnPendingReferralCreditAsReferrer(paymentTransaction.user_id, paymentTransaction.company_id, activatedSubscription.id);
         }
-    } catch (referralError) {
-        errorLogger.error(referralError);
+    } catch (ownReferralError) {
+        errorLogger.error(ownReferralError);
     }
 
     // Best-effort, same reasoning as verifyCheckoutPayment — must never block
