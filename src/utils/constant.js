@@ -970,6 +970,7 @@ const INVOICE_SELLER = {
 const SUBSCRIPTION_PAYMENT_MESSAGES = {
     KYC_NOT_APPROVED: 'KYC verification must be approved before purchasing a Premium Membership',
     PLAN_PRICE_NOT_CONFIGURED: 'Selected plan does not have a price configured for this billing cycle',
+    ALREADY_ON_THIS_CYCLE: 'You already have an active membership on this billing cycle',
     ORDER_CREATE_SUCCESS: 'Payment order created successfully',
     ORDER_CREATE_FAILED: 'Error encountered while creating the payment order',
     GATEWAY_UNREACHABLE: 'Unable to reach the payment gateway. Please try again in a moment.',

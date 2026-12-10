@@ -452,6 +452,21 @@ const createCheckoutOrder = async ({ planId, userId, companyId, referralCode }) 
         }
 
         const billingCycle = plan.plan_code === 'YEARLY' ? 'yearly' : 'monthly';
+
+        // Server-side enforcement of the same rule the "Switch to annual" UI
+        // guards client-side only (FRD/App Design: a paying member must not be
+        // able to re-buy the cycle they're already on) — without this, a direct
+        // API call bypasses the frontend's disabled Monthly card entirely.
+        // Scoped to 'active' only: grace/suspended renewal ("Update payment"/
+        // "Renew") deliberately re-pays the exact same plan_id and must keep working.
+        const activeSubscription = await subscriptionRepository.getActiveSubscription(userId, companyId);
+        if (activeSubscription && activeSubscription.billing_cycle === billingCycle) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.ALREADY_ON_THIS_CYCLE,
+                statusCode: 400
+            });
+        }
+
         const price = billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly;
 
         if (price === null || price === undefined) {

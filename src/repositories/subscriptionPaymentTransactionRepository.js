@@ -157,6 +157,14 @@ const findTransactionForInvoice = async (transactionId, userId, companyId) => {
  * Marks a transaction as failed (e.g. signature mismatch). Runs inside the
  * caller's transaction.
  */
+/**
+ * `WHERE status = 'pending'` makes this an atomic claim, same reasoning as
+ * markSuccess's `status != 'success'` guard — without it, a caller that reads
+ * 'pending' and then writes 'failed' could race a concurrent verify/webhook
+ * call that commits 'success' in between, overwriting a paid transaction's
+ * status with 'failed'. A lost race (0 rows affected) means the transaction
+ * already resolved some other way and this call correctly becomes a no-op.
+ */
 const markFailed = async (transactionId, { failureReason, updatedById }, { transaction } = {}) => {
     const [updatedCount] = await SubscriptionPaymentTransaction.update(
         {
@@ -166,7 +174,7 @@ const markFailed = async (transactionId, { failureReason, updatedById }, { trans
             updated_by: updatedById
         },
         {
-            where: { id: transactionId },
+            where: { id: transactionId, status: 'pending' },
             transaction
         }
     );
