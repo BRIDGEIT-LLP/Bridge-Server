@@ -56,6 +56,22 @@ const markApplied = async (creditId, creditedSubscriptionId, { transaction } = {
 };
 
 /**
+ * Every still-pending credit owed to this user as a referrer, oldest first —
+ * used to flush one that couldn't be applied when the referred user paid
+ * (the referrer had no active subscription to extend yet, e.g. still on
+ * trial). A 'pending' row only means the referred user *started* a checkout
+ * with this referrer's code — not that they ever paid — so the caller must
+ * still check each candidate's referred user actually has a successful
+ * payment before applying it; this just returns the FIFO candidate list.
+ */
+const listPendingForReferrer = async (referrerUserId) => {
+    return await SubscriptionReferralCredit.findAll({
+        where: { referrer_user_id: referrerUserId, status: 'pending' },
+        order: [['created_at', 'ASC']]
+    });
+};
+
+/**
  * Everyone this user has referred, for the "Vouch for someone" widget's list —
  * newest first, with the referred user's name/org joined in for display.
  */
@@ -78,6 +94,7 @@ module.exports = {
     findById,
     createCredit,
     markApplied,
+    listPendingForReferrer,
     listForReferrer,
     listAll
 };
