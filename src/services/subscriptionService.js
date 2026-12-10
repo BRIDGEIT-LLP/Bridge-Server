@@ -1087,6 +1087,7 @@ const applyPaymentFailureEscalation = async (paymentTransaction, failureReason) 
     }
 };
 
+/** Called from Razorpay's payment.failed webhook — see applyPaymentFailureEscalation above. */
 const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason }) => {
     const paymentTransaction = await subscriptionPaymentTransactionRepository.findByGatewayOrderId(gatewayOrderId);
     if (!paymentTransaction || paymentTransaction.status !== 'pending') return;
