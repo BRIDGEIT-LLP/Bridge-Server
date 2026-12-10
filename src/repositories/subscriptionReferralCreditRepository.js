@@ -56,6 +56,20 @@ const markApplied = async (creditId, creditedSubscriptionId, { transaction } = {
 };
 
 /**
+ * The oldest still-unapplied credit owed to this user as a referrer — used to
+ * flush a credit that couldn't be applied when the referred user paid (the
+ * referrer had no active subscription to extend yet, e.g. still on trial).
+ * FIFO so credits are applied in the order they were earned if more than one
+ * is ever pending at once.
+ */
+const findOldestPendingForReferrer = async (referrerUserId) => {
+    return await SubscriptionReferralCredit.findOne({
+        where: { referrer_user_id: referrerUserId, status: 'pending' },
+        order: [['created_at', 'ASC']]
+    });
+};
+
+/**
  * Everyone this user has referred, for the "Vouch for someone" widget's list —
  * newest first, with the referred user's name/org joined in for display.
  */
@@ -78,6 +92,7 @@ module.exports = {
     findById,
     createCredit,
     markApplied,
+    findOldestPendingForReferrer,
     listForReferrer,
     listAll
 };

@@ -370,6 +370,47 @@ const applyReferralCreditIfEligible = async (referredUserId) => {
 };
 
 /**
+ * Flushes a credit this user is owed as a referrer, now that they have an
+ * active subscription to extend. `applyReferralCreditIfEligible` above only
+ * runs at the referred user's payment moment and bails if the referrer has
+ * no active subscription yet (e.g. the referrer is themselves still on a
+ * free trial, never having paid) — nothing previously ever revisited that
+ * credit afterwards, so it stayed 'pending' forever and the referrer never
+ * actually got their free month. FRD §3.7 says the credit is "applied to
+ * their next billing cycle", so the right moment to retry is whenever this
+ * user's own subscription next activates (a fresh purchase or a renewal).
+ * Called from the same two places `applyReferralCreditIfEligible` is.
+ */
+const applyOwnPendingReferralCreditAsReferrer = async (userId, companyId, subscriptionId) => {
+    const credit = await subscriptionReferralCreditRepository.findOldestPendingForReferrer(userId);
+    if (!credit) return;
+
+    const transaction = await sequelize.transaction();
+    let claimed;
+    try {
+        claimed = await subscriptionReferralCreditRepository.markApplied(credit.id, subscriptionId, { transaction });
+        if (!claimed) {
+            await transaction.rollback();
+            return; // Lost the race to another concurrent call for the same credit.
+        }
+        await subscriptionRepository.extendEndDate(subscriptionId, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS, { transaction });
+        await transaction.commit();
+    } catch (dbError) {
+        await transaction.rollback();
+        throw dbError;
+    }
+
+    await notificationService.notifyUser({
+        userId,
+        companyId,
+        type: 'REFERRAL_CREDIT_APPLIED',
+        title: 'You earned a free month!',
+        message: 'Someone you referred earlier just became a member — your next month is on us.',
+        data: { credit_id: credit.id }
+    });
+};
+
+/**
  * Auto-creates the Discovery trial subscription on KYC approval (FRD §3.5,
  * §5.1) — called from kycService.updateReviewStatus's 'approve' branch,
  * inside its already-open transaction. A nominal plan (Monthly) is attached
@@ -708,6 +749,9 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                     });
                 }
                 await applyReferralCreditIfEligible(userId);
+                if (activatedSubscription) {
+                    await applyOwnPendingReferralCreditAsReferrer(userId, companyId, activatedSubscription.id);
+                }
             } catch (followUpError) {
                 errorLogger.error(followUpError);
             }
@@ -818,7 +862,12 @@ const getInvoices = async ({ userId, companyId }) => {
             status: tx.status,
             payment_method: tx.payment_method,
             paid_at: tx.paid_at ? format(tx.paid_at, 'dd MMM yyyy') : null,
-            created_at: format(tx.created_at, 'dd MMM yyyy')
+            created_at: format(tx.created_at, 'dd MMM yyyy'),
+            // The billing period this row's plan covers — known from checkout
+            // (see createCheckoutOrder), so these are set even for a still-pending
+            // or failed transaction, unlike `paid_at`.
+            from_date: tx.subscription?.start_date ? format(tx.subscription.start_date, 'dd MMM yyyy') : null,
+            to_date: tx.subscription?.end_date ? format(tx.subscription.end_date, 'dd MMM yyyy') : null
         }));
 
         return ServiceResponse.success({
@@ -999,6 +1048,9 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
 
     try {
         await applyReferralCreditIfEligible(paymentTransaction.user_id);
+        if (activatedSubscription) {
+            await applyOwnPendingReferralCreditAsReferrer(paymentTransaction.user_id, paymentTransaction.company_id, activatedSubscription.id);
+        }
     } catch (referralError) {
         errorLogger.error(referralError);
     }

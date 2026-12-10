@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op, fn, col } = require('sequelize');
-const { SubscriptionPaymentTransaction, SubscriptionPlan, Company, sequelize } = require('../models');
+const { SubscriptionPaymentTransaction, SubscriptionPlan, Company, UserSubscription, sequelize } = require('../models');
 
 /**
  * Creates a pending payment transaction row inside the caller's transaction.
@@ -244,6 +244,16 @@ const listTransactions = async (userId, companyId) => {
                 model: SubscriptionPlan,
                 as: 'plan',
                 attributes: ['plan_name']
+            },
+            {
+                // The billing period this transaction's plan/order actually covers
+                // (set when the order was created — see createCheckoutOrder), as
+                // opposed to `created_at`/`paid_at` which are order-process
+                // timestamps. FRD §3.9's "subscription history log (previous plan
+                // and dates)" means this period, not when the order was placed/paid.
+                model: UserSubscription,
+                as: 'subscription',
+                attributes: ['start_date', 'end_date']
             }
         ],
         order: [['created_at', 'DESC']]
