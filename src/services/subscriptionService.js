@@ -370,6 +370,73 @@ const applyReferralCreditIfEligible = async (referredUserId) => {
 };
 
 /**
+ * Flushes a credit this user is owed as a referrer, now that they have an
+ * active subscription to extend. `applyReferralCreditIfEligible` above only
+ * runs at the referred user's payment moment and bails if the referrer has
+ * no active subscription yet (e.g. the referrer is themselves still on a
+ * free trial, never having paid) — nothing previously ever revisited that
+ * credit afterwards, so it stayed 'pending' forever and the referrer never
+ * actually got their free month. FRD §3.7 says the credit is "applied to
+ * their next billing cycle", so the right moment to retry is whenever this
+ * user's own subscription next activates (a fresh purchase or a renewal).
+ * Called from the same two places `applyReferralCreditIfEligible` is.
+ *
+ * A credit is created as 'pending' the moment the referred user *starts* a
+ * checkout with this referrer's code (see `redeemReferralCodeIfEligible`,
+ * which allows redeeming on ANY checkout, not just a first one — it only
+ * blocks a second code for the same user, not a code entered well after
+ * they're already a paying customer). So unlike `applyReferralCreditIfEligible`
+ * (which only ever runs right after the referred user's own successful
+ * payment and requires that to be their very first — `successfulCount !== 1`),
+ * this function can't just check "has paid at least once, ever": a user who
+ * already made a purchase and only then entered a friend's code on a later
+ * checkout would satisfy ">= 1" despite not being a genuine first-payment
+ * referral, over-crediting the referrer for something that doesn't meet
+ * FRD §3.7's "upon the referred user's first successful payment". A credit
+ * only counts as earned if it was redeemed before the referred user's first
+ * successful payment (comparing the credit's `created_at` to that payment's
+ * `paid_at` is the only reliable signal, since `countSuccessfulByUser` alone
+ * can no longer tell "first" from "nth" once renewals have happened since).
+ */
+const applyOwnPendingReferralCreditAsReferrer = async (userId, companyId, subscriptionId) => {
+    const candidates = await subscriptionReferralCreditRepository.listPendingForReferrer(userId);
+    let credit = null;
+    for (const candidate of candidates) {
+        // eslint-disable-next-line no-await-in-loop -- sequential by design, bails on the first earned credit
+        const earliestPaidAt = await subscriptionPaymentTransactionRepository.findEarliestSuccessfulPaidAt(candidate.referred_user_id);
+        if (earliestPaidAt && candidate.created_at <= earliestPaidAt) {
+            credit = candidate;
+            break;
+        }
+    }
+    if (!credit) return;
+
+    const transaction = await sequelize.transaction();
+    let claimed;
+    try {
+        claimed = await subscriptionReferralCreditRepository.markApplied(credit.id, subscriptionId, { transaction });
+        if (!claimed) {
+            await transaction.rollback();
+            return; // Lost the race to another concurrent call for the same credit.
+        }
+        await subscriptionRepository.extendEndDate(subscriptionId, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS, { transaction });
+        await transaction.commit();
+    } catch (dbError) {
+        await transaction.rollback();
+        throw dbError;
+    }
+
+    await notificationService.notifyUser({
+        userId,
+        companyId,
+        type: 'REFERRAL_CREDIT_APPLIED',
+        title: 'You earned a free month!',
+        message: 'Someone you referred earlier just became a member — your next month is on us.',
+        data: { credit_id: credit.id }
+    });
+};
+
+/**
  * Auto-creates the Discovery trial subscription on KYC approval (FRD §3.5,
  * §5.1) — called from kycService.updateReviewStatus's 'approve' branch,
  * inside its already-open transaction. A nominal plan (Monthly) is attached
@@ -696,6 +763,13 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         // slow post-commit read here threw, and the generic catch below would have
         // reported PAYMENT_VERIFY_FAILED even though the DB write had succeeded).
         if (claimed) {
+            // Each of these three is an independent best-effort follow-up — its own
+            // try/catch so one failing (e.g. a transient notify error) can never
+            // suppress the other two. They used to share one try/catch, which meant
+            // a throw in the first swallowed the rest for this activation entirely;
+            // a referrer's own pending-credit flush would then just wait for their
+            // next activation instead of running anyway, right now, as it safely
+            // could have.
             try {
                 if (activatedSubscription) {
                     await notificationService.notifyUser({
@@ -707,9 +781,22 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                         data: { subscription_id: activatedSubscription.id, gateway_payment_id: razorpayPaymentId }
                     });
                 }
+            } catch (notifyError) {
+                errorLogger.error(notifyError);
+            }
+
+            try {
                 await applyReferralCreditIfEligible(userId);
-            } catch (followUpError) {
-                errorLogger.error(followUpError);
+            } catch (referralError) {
+                errorLogger.error(referralError);
+            }
+
+            try {
+                if (activatedSubscription) {
+                    await applyOwnPendingReferralCreditAsReferrer(userId, companyId, activatedSubscription.id);
+                }
+            } catch (ownReferralError) {
+                errorLogger.error(ownReferralError);
             }
 
             // Same best-effort reasoning as above — a glitch assigning the
@@ -800,7 +887,9 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, 
  * Full payment history for the authenticated user+company — backs the
  * "History and invoices" table (FRD §3.9/S31). invoice_number is null for
  * any row that never succeeded (pending/failed/refunded) — the frontend
- * should only offer the invoice detail/PDF link when it's present.
+ * should only offer the invoice detail/PDF link when it's present. Same
+ * reasoning for from_date/to_date: only a 'success' row shows the real
+ * billing period; anything else is null.
  */
 const getInvoices = async ({ userId, companyId }) => {
     try {
@@ -818,7 +907,18 @@ const getInvoices = async ({ userId, companyId }) => {
             status: tx.status,
             payment_method: tx.payment_method,
             paid_at: tx.paid_at ? format(tx.paid_at, 'dd MMM yyyy') : null,
-            created_at: format(tx.created_at, 'dd MMM yyyy')
+            created_at: format(tx.created_at, 'dd MMM yyyy'),
+            // The billing period this row's plan covers — known from checkout
+            // (see createCheckoutOrder), so it's set on the linked subscription
+            // row even for a still-pending or failed transaction. But FRD §3.9
+            // doesn't say what to show for a row that never actually succeeded,
+            // and showing the real period would read as "you held this
+            // membership" for a cycle the user never actually paid for — so
+            // only a 'success' row gets real dates; anything else shows null
+            // (rendered as "—" by the frontend), same as it already does for
+            // invoice_number.
+            from_date: tx.status === 'success' && tx.subscription?.start_date ? format(tx.subscription.start_date, 'dd MMM yyyy') : null,
+            to_date: tx.status === 'success' && tx.subscription?.end_date ? format(tx.subscription.end_date, 'dd MMM yyyy') : null
         }));
 
         return ServiceResponse.success({
@@ -986,21 +1086,38 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
     if (!claimed) return;
 
     const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
-    if (activatedSubscription) {
-        await notificationService.notifyUser({
-            userId: paymentTransaction.user_id,
-            companyId: paymentTransaction.company_id,
-            type: 'PAYMENT_SUCCESS',
-            title: 'Payment successful',
-            message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
-            data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
-        });
+
+    // Each of these three is an independent best-effort follow-up to an
+    // already-committed payment — its own try/catch so one failing can never
+    // suppress the other two (or, for notifyUser here, propagate uncaught out
+    // of the webhook handler entirely) — same reasoning as verifyCheckoutPayment.
+    try {
+        if (activatedSubscription) {
+            await notificationService.notifyUser({
+                userId: paymentTransaction.user_id,
+                companyId: paymentTransaction.company_id,
+                type: 'PAYMENT_SUCCESS',
+                title: 'Payment successful',
+                message: `Your payment was received and your membership is now active until ${format(activatedSubscription.end_date, 'dd MMM yyyy')}.`,
+                data: { subscription_id: paymentTransaction.user_subscription_id, gateway_payment_id: gatewayPaymentId }
+            });
+        }
+    } catch (notifyError) {
+        errorLogger.error(notifyError);
     }
 
     try {
         await applyReferralCreditIfEligible(paymentTransaction.user_id);
     } catch (referralError) {
         errorLogger.error(referralError);
+    }
+
+    try {
+        if (activatedSubscription) {
+            await applyOwnPendingReferralCreditAsReferrer(paymentTransaction.user_id, paymentTransaction.company_id, activatedSubscription.id);
+        }
+    } catch (ownReferralError) {
+        errorLogger.error(ownReferralError);
     }
 
     // Best-effort, same reasoning as verifyCheckoutPayment — must never block
