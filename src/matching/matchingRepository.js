@@ -1,8 +1,10 @@
 'use strict';
 
-const { sequelize } = require('../models');
+const { sequelize, MatchingConfig } = require('../models');
 const { QueryTypes } = require('sequelize');
 const { CONNECTION_STATUS, KYC_STATUS } = require('../utils/constant');
+const { errorLogger } = require('../configs/logger');
+const { DEFAULT_SCORING_CONFIG } = require('./matchingConfig');
 
 /**
  * Fetches a user profile with their assigned role (via company_user_role join).
@@ -86,7 +88,30 @@ const getCandidateProfiles = async (excludeUserId) => {
     );
 };
 
+/**
+ * Reads the scoring values as { config_group: { config_key: number } }.
+ * Anything the table does not provide comes from DEFAULT_SCORING_CONFIG.
+ */
+const getScoringConfig = async () => {
+    let rows = [];
+    try {
+        rows = await MatchingConfig.findAll({ where: { is_deleted: false } });
+    } catch (error) {
+        errorLogger.error(error);
+    }
+
+    const config = {};
+    for (const [group, defaults] of Object.entries(DEFAULT_SCORING_CONFIG)) {
+        config[group] = { ...defaults };
+    }
+    for (const row of rows) {
+        if (config[row.config_group]) config[row.config_group][row.config_key] = Number(row.config_value);
+    }
+    return config;
+};
+
 module.exports = {
     getProfileWithRole,
-    getCandidateProfiles
+    getCandidateProfiles,
+    getScoringConfig
 };

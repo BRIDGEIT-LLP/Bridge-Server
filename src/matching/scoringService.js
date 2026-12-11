@@ -1,11 +1,9 @@
 'use strict';
 
 const {
-    PAIR_WEIGHTS,
     INTENT_COMPATIBILITY,
     REVENUE_BAND_ORDER,
     FUNDING_STAGE_ORDER,
-    MIN_ROUND_SHARE,
     COMPLETENESS_FIELDS
 } = require('./matchingConfig');
 const { calculateLocationScore } = require('./geoFilterService');
@@ -114,11 +112,11 @@ const toAmount = (value) => {
  *
  * Registration collects one ask amount (funding_ask_amt_max), so that is compared with the cheque range:
  *   - ask below the smallest cheque → ask / smallest cheque
- *   - largest cheque below MIN_ROUND_SHARE of the ask → largest cheque / that share
+ *   - largest cheque below minRoundShare (scoring config) of the ask → largest cheque / that share
  *   - otherwise 1.0; the largest cheque may be below the ask, because rounds are shared
  * Amounts in different currencies cannot be compared → 0.5. Missing amounts → 0.
  */
-const calculateFundingFit = (startup, investor) => {
+const calculateFundingFit = (startup, investor, config) => {
     const ask = toAmount(startup.funding_ask_amt_max) ?? toAmount(startup.funding_ask_amt_min);
     const ticketMin = toAmount(investor.ticket_size_amt_min);
     const ticketMax = toAmount(investor.ticket_size_amt_max);
@@ -127,7 +125,7 @@ const calculateFundingFit = (startup, investor) => {
     if ((startup.funding_currency || 'INR') !== (investor.ticket_currency || 'INR')) return 0.5;
 
     if (ask < ticketMin) return ask / ticketMin;
-    return Math.min(ticketMax / (ask * MIN_ROUND_SHARE), 1.0);
+    return Math.min(ticketMax / (ask * config.GENERAL.minRoundShare), 1.0);
 };
 
 /**
@@ -157,7 +155,7 @@ const calculateStageScore = (source, candidate, sourceRole, candidateRole) => {
  * B2B↔B2B: Ordinal proximity on REVENUE_BAND_ORDER.
  * Startup↔Investor: funding ask vs cheque size (calculateFundingFit).
  */
-const calculateRevenueScore = (source, candidate, sourceRole, candidateRole) => {
+const calculateRevenueScore = (source, candidate, sourceRole, candidateRole, config) => {
     // B2B↔B2B: revenue band proximity
     if (sourceRole === 'B2B' && candidateRole === 'B2B') {
         const srcBand  = source.revenue_band;
@@ -174,7 +172,7 @@ const calculateRevenueScore = (source, candidate, sourceRole, candidateRole) => 
     }
 
     const pair = getStartupAndInvestor(source, candidate, sourceRole, candidateRole);
-    return pair ? calculateFundingFit(pair.startup, pair.investor) : 0;
+    return pair ? calculateFundingFit(pair.startup, pair.investor, config) : 0;
 };
 
 /**
@@ -239,31 +237,32 @@ const calculateExportScore = (source, candidate, sourceRole, candidateRole) => {
 /**
  * Weights for a role pair. Pairs without their own set use the B2B one.
  */
-const getPairWeights = (sourceRole, candidateRole) => (
+const getPairWeights = (sourceRole, candidateRole, config) => (
     getStartupAndInvestor(null, null, sourceRole, candidateRole)
-        ? PAIR_WEIGHTS.STARTUP_INVESTOR
-        : PAIR_WEIGHTS.B2B_B2B
+        ? config.STARTUP_INVESTOR_WEIGHTS
+        : config.B2B_B2B_WEIGHTS
 );
 
 /**
  * Main scoring function.
  * Calculates all factor scores and returns a total + breakdown, plus the weights used.
  * The breakdown lists every factor; one that does not apply to the pair is 0.
+ * `config` holds the values from the matching_config table.
  */
-const calculateScore = (sourceProfile, candidateProfile, sourceRole, candidateRole) => {
+const calculateScore = (sourceProfile, candidateProfile, sourceRole, candidateRole, config) => {
     // Calculate raw scores for each factor
     const rawScores = {
         sector:      calculateSectorScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
         intent:      calculateIntentScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
         stage:       calculateStageScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
-        geo:         calculateLocationScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
-        revenue:     calculateRevenueScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
+        geo:         calculateLocationScore(sourceProfile, candidateProfile, sourceRole, candidateRole, config),
+        revenue:     calculateRevenueScore(sourceProfile, candidateProfile, sourceRole, candidateRole, config),
         moq:         calculateMoqScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
         completeness: calculateCompletenessScore(candidateProfile, candidateRole),
         exportReady: calculateExportScore(sourceProfile, candidateProfile, sourceRole, candidateRole)
     };
 
-    const weights = getPairWeights(sourceRole, candidateRole);
+    const weights = getPairWeights(sourceRole, candidateRole, config);
 
     // Calculate weighted scores and total
     const breakdown = {};

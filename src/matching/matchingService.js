@@ -8,7 +8,6 @@ const connectionService = require('../services/connectionService');
 const subscriptionService = require('../services/subscriptionService');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { MATCHING_MESSAGES } = require('../utils/constant');
-const { MATCHES_LIMIT } = require('./matchingConfig');
 const { errorLogger } = require('../configs/logger');
 const { isValidUUID } = require('../utils/Helper');
 
@@ -83,7 +82,8 @@ const getMatches = async (profileId, userRole) => {
             });
         }
 
-        // Step 7: Score each eligible candidate
+        // Step 7: Score each eligible candidate, using the values in the matching_config table
+        const scoringConfig = await matchingRepository.getScoringConfig();
         const scored = eligibleCandidates.map(candidate => {
             const candidateRole = candidate.role_code;
 
@@ -92,7 +92,8 @@ const getMatches = async (profileId, userRole) => {
                 sourceProfile,
                 candidate,
                 sourceRole,
-                candidateRole
+                candidateRole,
+                scoringConfig
             );
 
             // Generate rationale and top factors
@@ -178,8 +179,7 @@ const getMatches = async (profileId, userRole) => {
         // Step 8: Rank by compatibility score (descending)
         scored.sort((a, b) => b.compatibility - a.compatibility);
 
-        // Limit matches to configuration limit if set
-        const limitedMatches = MATCHES_LIMIT ? scored.slice(0, MATCHES_LIMIT) : scored;
+        const limitedMatches = scored.slice(0, scoringConfig.GENERAL.matchesLimit);
 
         return ServiceResponse.success({
             message: MATCHING_MESSAGES.MATCH_SUCCESS,

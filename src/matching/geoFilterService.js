@@ -1,18 +1,19 @@
 'use strict';
 
-const { GEO_SCORES, REGION_SCORES, STATE_TO_REGION } = require('./matchingConfig');
+const { STATE_TO_REGION } = require('./matchingConfig');
 
 /**
  * Calculates a geographic proximity score (0.0 – 1.0) between two profiles.
  * Uses country and continent fields (no city/state available in current schema).
  *
- * Scoring tiers:
+ * Scoring tiers (GEO_SCORES in the matching_config table):
  *   Same country   → 1.0
  *   Same continent → 0.6
  *   International  → 0.3
  *   Export-ready + international → 0.5 (B2B bonus)
  */
-const calculateGeoScore = (sourceProfile, candidateProfile) => {
+const calculateGeoScore = (sourceProfile, candidateProfile, config) => {
+    const { GEO_SCORES } = config;
     const srcCountry   = (sourceProfile.country || '').trim().toLowerCase();
     const candCountry  = (candidateProfile.country || '').trim().toLowerCase();
     const srcContinent = (sourceProfile.continent || '').trim().toLowerCase();
@@ -68,11 +69,12 @@ const isBasedIn = (profile, regions) => {
  * Startup↔Investor: is the startup in a region the investor invests in?
  * B2B↔B2B: does each side sell where the other is based?
  */
-const calculateLocationScore = (source, candidate, sourceRole, candidateRole) => {
+const calculateLocationScore = (source, candidate, sourceRole, candidateRole, config) => {
+    const { REGION_SCORES } = config;
     const sourceCountry = normalize(source.country);
     const candidateCountry = normalize(candidate.country);
     if (sourceCountry && candidateCountry && sourceCountry !== candidateCountry) {
-        return calculateGeoScore(source, candidate);
+        return calculateGeoScore(source, candidate, config);
     }
 
     if (sourceRole === 'B2B' && candidateRole === 'B2B') {
