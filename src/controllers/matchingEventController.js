@@ -1,24 +1,29 @@
 'use strict';
 
 const matchingEventRepository = require('../repositories/matchingEventRepository');
+const connectionRepository = require('../repositories/connectionRepository');
 const HttpResponse = require('../utils/HttpResponse');
 const { errorLogger } = require('../configs/logger');
+const { isValidUUID } = require('../utils/Helper');
+const { MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
 
+// Only the card actions a client may report. connection_sent is logged by the
+// server when the request is actually created, so it is not accepted here.
 const VALID_ACTIONS = [
-    'shown',
-    'skipped',
-    'irrelevant_flag',
-    'connection_sent',
-    'deal_room_opened',
+    MATCHING_EVENT_ACTIONS.SKIPPED,
+    MATCHING_EVENT_ACTIONS.IRRELEVANT_FLAG,
+    MATCHING_EVENT_ACTIONS.INTERESTED_FLAG,
+    MATCHING_EVENT_ACTIONS.PROFILE_VIEWED,
 ];
 
 /**
  * POST /api/v1/matching/events
  * Log a single matching lifecycle event — called fire-and-forget from the
- * frontend explore page whenever a match is shown or the user takes an action.
+ * frontend explore page whenever the user takes an action on a match card.
  *
  * Body: {
  *   matchProfileId:    string (UUID)  — required
+ *   matchRoleId:       number         — required; role of the matched profile
  *   action:            string         — required; one of VALID_ACTIONS
  *   algorithmType?:    string         — 'rule_based' | 'ml_model'
  *   compatibilityScore?: number       — 0–100
@@ -27,12 +32,12 @@ const VALID_ACTIONS = [
  */
 const logMatchEvent = async (req, res, next) => {
     try {
-        const userId = req.userId;
-        const { matchProfileId, action, algorithmType, compatibilityScore, matchSector } = req.body;
+        const { userId, companyId, roleId } = req;
+        const { matchProfileId, matchRoleId, action, algorithmType, compatibilityScore, matchSector } = req.body;
 
-        if (!matchProfileId) {
+        if (!matchProfileId || !isValidUUID(matchProfileId)) {
             return HttpResponse.error(res, {
-                message: 'matchProfileId is required.',
+                message: 'matchProfileId must be a valid UUID.',
                 statusCode: 400,
             });
         }
@@ -44,9 +49,25 @@ const logMatchEvent = async (req, res, next) => {
             });
         }
 
+        // The matched company comes from the database, not the client; this also
+        // confirms the profile really holds that role.
+        const matchRole = Number.isInteger(matchRoleId)
+            ? await connectionRepository.findRecipientCompanyUserRole(matchProfileId, matchRoleId)
+            : null;
+        if (!matchRole) {
+            return HttpResponse.error(res, {
+                message: 'matchRoleId must be a valid role of the matched profile.',
+                statusCode: 400,
+            });
+        }
+
         await matchingEventRepository.logMatchingEvent({
             userId,
+            userCompanyId: companyId,
+            userRoleId: roleId,
             matchProfileId,
+            matchCompanyId: matchRole.company_id,
+            matchRoleId: matchRole.role_id,
             algorithmType,
             compatibilityScore: compatibilityScore != null ? Number(compatibilityScore) : null,
             matchSector: matchSector || null,
