@@ -24,7 +24,7 @@ VALUES
 ((select id from company_role_master where role_code = 'STARTUP'), 'user', 'startup_industry_sector', 'Startup Industry Sector', true, false, 'array', true, false, now()),
 ((select id from company_role_master where role_code = 'STARTUP'), 'user', 'funding_stage', 'Funding Stage', true, false, 'string', true, false, now()),
 ((select id from company_role_master where role_code = 'STARTUP'), 'user', 'funding_currency', 'Funding Currency', true, false, 'string', true, false, now()),
-((select id from company_role_master where role_code = 'STARTUP'), 'user', 'funding_ask_amt_min', 'Funding Ask Amount Min', true, true, 'number', true, false, now()),
+((select id from company_role_master where role_code = 'STARTUP'), 'user', 'funding_ask_amt_min', 'Funding Ask Amount Min', true, false, 'number', true, false, now()),
 ((select id from company_role_master where role_code = 'STARTUP'), 'user', 'funding_ask_amt_max', 'Funding Ask Amount Max', true, true, 'number', true, false, now()),
 ((select id from company_role_master where role_code = 'STARTUP'), 'user', 'use_of_funds', 'Use of Funds', true, true, 'string', true, false, now()),
 ((select id from company_role_master where role_code = 'STARTUP'), 'user', 'team_size_min', 'Team Size Min', true, false, 'number', true, false, now()),

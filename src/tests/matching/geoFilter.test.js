@@ -1,6 +1,6 @@
 'use strict';
 
-const { calculateGeoScore } = require('../../matching/geoFilterService');
+const { calculateGeoScore, calculateLocationScore } = require('../../matching/geoFilterService');
 
 describe('GeoFilterService — calculateGeoScore()', () => {
 
@@ -101,5 +101,51 @@ describe('GeoFilterService — calculateGeoScore()', () => {
             const cand = { country: null, continent: null };
             expect(calculateGeoScore(src, cand)).toBe(0.5);
         });
+    });
+});
+
+describe('GeoFilterService — calculateLocationScore()', () => {
+    const startup = { country: 'IN', continent: 'asia', state: 'Maharashtra' };
+    const investor = (regions) => ({ country: 'IN', continent: 'asia', geographic_investment_preference: regions });
+    const invest = (s, regions) => calculateLocationScore(s, investor(regions), 'STARTUP', 'INVESTOR');
+
+    test('startup in a region the investor selected scores 1.0, from either side', () => {
+        expect(invest(startup, ['south_india', 'west_india'])).toBe(1.0);
+        expect(calculateLocationScore(investor(['west_india']), startup, 'INVESTOR', 'STARTUP')).toBe(1.0);
+    });
+    test('startup outside the selected regions scores 0', () => {
+        expect(invest(startup, ['south_india'])).toBe(0);
+    });
+    test('state comparison ignores case and spaces', () => {
+        expect(invest({ ...startup, state: ' maharashtra ' }, ['west_india'])).toBe(1.0);
+    });
+    test('missing state or regions scores 0.5', () => {
+        expect(invest({ ...startup, state: null }, ['west_india'])).toBe(0.5);
+        expect(invest(startup, [])).toBe(0.5);
+        expect(invest(startup, null)).toBe(0.5);
+    });
+    test('older profiles with country codes count when they contain the startup country', () => {
+        expect(invest(startup, ['US', 'IN'])).toBe(1.0);
+    });
+    test('different countries use the country/continent tiers', () => {
+        expect(invest({ country: 'SG', continent: 'asia' }, ['west_india'])).toBe(0.6);
+        expect(invest({ country: 'US', continent: 'north_america' }, ['west_india'])).toBe(0.3);
+    });
+
+    const b2b = (state, regions) => ({ country: 'IN', continent: 'asia', state, b2b_geography_country: regions });
+    const trade = (a, b) => calculateLocationScore(a, b, 'B2B', 'B2B');
+
+    test('B2B: both sell where the other is based scores 1.0', () => {
+        expect(trade(b2b('Gujarat', ['south_india']), b2b('Kerala', ['west_india']))).toBe(1.0);
+    });
+    test('B2B: one direction scores 0.7', () => {
+        expect(trade(b2b('Gujarat', ['south_india']), b2b('Kerala', ['north_india']))).toBe(0.7);
+        expect(trade(b2b('Gujarat', ['north_india']), b2b('Kerala', ['west_india']))).toBe(0.7);
+    });
+    test('B2B: neither direction scores 0.3', () => {
+        expect(trade(b2b('Gujarat', ['europe']), b2b('Kerala', ['africa']))).toBe(0.3);
+    });
+    test('B2B: missing data scores 0.5', () => {
+        expect(trade(b2b(null, []), b2b(null, []))).toBe(0.5);
     });
 });
