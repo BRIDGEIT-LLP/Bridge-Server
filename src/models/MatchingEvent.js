@@ -7,8 +7,12 @@ const MATCHING_EVENT_ACTIONS = {
     SHOWN:            'shown',
     SKIPPED:          'skipped',
     IRRELEVANT_FLAG:  'irrelevant_flag',
+    INTERESTED_FLAG: 'interested_flag',
     CONNECTION_SENT:  'connection_sent',
-    DEAL_ROOM_OPENED: 'deal_room_opened'
+    CONNECTION_REJECTED: 'connection_rejected',
+    DEAL_ROOM_OPENED: 'deal_room_opened',
+    DEAL_ROOM_CLOSED: 'deal_room_closed',
+    PROFILE_VIEWED: 'profile_viewed'
 };
 
 /** Algorithm types — tracks cold-start vs. ML ratio (FRD 12.3) */
@@ -34,10 +38,36 @@ module.exports = (sequelize) => {
             references: { model: 'user', key: 'id' }
         },
 
+        // Company / role the acting user was signed in under at the time of the event.
+        user_company_id: {
+            type: DataTypes.UUID,
+            allowNull: true,
+            references: { model: 'company', key: 'id' }
+        },
+
+        user_role_id: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            references: { model: 'company_role_master', key: 'id' }
+        },
+
         match_profile_id: {
             type: DataTypes.UUID,
             allowNull: false,
             references: { model: 'user', key: 'id' }
+        },
+
+        // Company / role of the suggested profile (a user can hold several roles).
+        match_company_id: {
+            type: DataTypes.UUID,
+            allowNull: true,
+            references: { model: 'company', key: 'id' }
+        },
+
+        match_role_id: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            references: { model: 'company_role_master', key: 'id' }
         },
 
         algorithm_type: {
@@ -105,6 +135,22 @@ module.exports = (sequelize) => {
         MatchingEvent.belongsTo(models.User, {
             foreignKey: 'match_profile_id',
             as: 'matchProfile'
+        });
+        MatchingEvent.belongsTo(models.Company, {
+            foreignKey: 'user_company_id',
+            as: 'userCompany'
+        });
+        MatchingEvent.belongsTo(models.CompanyRoleMaster, {
+            foreignKey: 'user_role_id',
+            as: 'userRole'
+        });
+        MatchingEvent.belongsTo(models.Company, {
+            foreignKey: 'match_company_id',
+            as: 'matchCompany'
+        });
+        MatchingEvent.belongsTo(models.CompanyRoleMaster, {
+            foreignKey: 'match_role_id',
+            as: 'matchRole'
         });
     };
 
