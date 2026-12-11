@@ -1,20 +1,24 @@
 'use strict';
 
+const scoringService = require('../../matching/scoringService');
 const {
-    calculateScore,
     calculateSectorScore,
     calculateIntentScore,
-    calculateRevenueScore,
     calculateMoqScore,
     calculateCompletenessScore,
     calculateExportScore,
-    redistributeWeights,
+    calculateStageScore,
     jaccardSimilarity,
     getSectorValues,
     getIntentValue
-} = require('../../matching/scoringService');
+} = scoringService;
+const { DEFAULT_SCORING_CONFIG: SCORING_CONFIG } = require('../../matching/matchingConfig');
 
-const { MATCHING_WEIGHTS } = require('../../matching/matchingConfig');
+const calculateScore = (...args) => scoringService.calculateScore(...args, SCORING_CONFIG);
+const calculateRevenueScore = (...args) => scoringService.calculateRevenueScore(...args, SCORING_CONFIG);
+const getPairWeights = (...args) => scoringService.getPairWeights(...args, SCORING_CONFIG);
+
+const { STATE_TO_REGION, FUNDING_STAGE_ORDER } = require('../../matching/matchingConfig');
 
 // ─── Mock profiles ───────────────────────────────────────────────────────────
 
@@ -244,15 +248,50 @@ describe('ScoringService — Revenue Score', () => {
         const score = calculateRevenueScore(lowBand, highBand, 'B2B', 'B2B');
         expect(score).toBeLessThan(0.5);
     });
-    test('STARTUP↔INVESTOR: overlapping funding ranges score > 0', () => {
-        // startup: 500k-2M, investor: 1M-5M → overlap 1M-2M
+    test('STARTUP↔INVESTOR: cheque size fits the ask scores 1.0', () => {
+        // ask 2M, cheques 1M-5M
         const score = calculateRevenueScore(startupProfile, investorProfile, 'STARTUP', 'INVESTOR');
-        expect(score).toBeGreaterThan(0);
+        expect(score).toBe(1.0);
     });
-    test('STARTUP↔INVESTOR: no range overlap scores 0', () => {
-        const highTicket = { ...investorProfile, ticket_size_amt_min: 5000000, ticket_size_amt_max: 10000000 };
-        const score = calculateRevenueScore(startupProfile, highTicket, 'STARTUP', 'INVESTOR');
-        expect(score).toBe(0);
+    describe('STARTUP↔INVESTOR funding fit', () => {
+        const CR = 1e7;
+        const fit = (ask, min, max, extra = {}) => calculateRevenueScore(
+            { funding_ask_amt_max: ask, ...extra.startup },
+            { ticket_size_amt_min: min, ticket_size_amt_max: max, ...extra.investor },
+            'STARTUP', 'INVESTOR'
+        );
+
+        test('registration data (no minimum ask): 8 Cr raise with 0.5-5 Cr cheques scores 1.0', () => {
+            expect(fit(8 * CR, 0.5 * CR, 5 * CR)).toBe(1.0);
+        });
+        test('is the same in both directions', () => {
+            const startup = { funding_ask_amt_max: 4 * CR };
+            const investor = { ticket_size_amt_min: 5 * CR, ticket_size_amt_max: 10 * CR };
+            expect(calculateRevenueScore(investor, startup, 'INVESTOR', 'STARTUP')).toBeCloseTo(0.8);
+            expect(calculateRevenueScore(startup, investor, 'STARTUP', 'INVESTOR')).toBeCloseTo(0.8);
+        });
+        test('ask below the smallest cheque scores partially', () => {
+            expect(fit(2 * CR, 5 * CR, 10 * CR)).toBeCloseTo(0.4);
+        });
+        test('cheques far too small for the round score low', () => {
+            // 10% of 100 Cr is 10 Cr, the largest cheque is 1 Cr
+            expect(fit(100 * CR, 0.1 * CR, 1 * CR)).toBeCloseTo(0.1);
+        });
+        test('a smallest cheque of 0 is a valid amount', () => {
+            expect(fit(2 * CR, 0, 5 * CR)).toBe(1.0);
+        });
+        test('falls back to the minimum ask', () => {
+            expect(fit(null, 1 * CR, 5 * CR, { startup: { funding_ask_amt_min: 2 * CR } })).toBe(1.0);
+        });
+        test('different currencies score 0.5, a blank currency is INR', () => {
+            expect(fit(2 * CR, 1 * CR, 5 * CR, { investor: { ticket_currency: 'USD' } })).toBe(0.5);
+            expect(fit(2 * CR, 1 * CR, 5 * CR, { investor: { ticket_currency: 'INR' } })).toBe(1.0);
+        });
+        test('missing amounts score 0', () => {
+            expect(fit(null, 1 * CR, 5 * CR)).toBe(0);
+            expect(fit(2 * CR, null, 5 * CR)).toBe(0);
+            expect(fit(2 * CR, 1 * CR, null)).toBe(0);
+        });
     });
     test('B2B↔B2B: missing revenue band scores 0', () => {
         const noRevenue = { ...b2bProfile, revenue_band: null };
@@ -340,61 +379,58 @@ describe('ScoringService — Export Readiness Score', () => {
     });
 });
 
-// ─── Weight Config & Redistribution ──────────────────────────────────────────
-
-describe('ScoringService — Weight Configuration', () => {
-    test('MATCHING_WEIGHTS sum to 100', () => {
-        const total = Object.values(MATCHING_WEIGHTS).reduce((a, b) => a + b, 0);
-        expect(total).toBe(100);
+describe('ScoringService — Stage Score', () => {
+    const score = (stage, backed) => calculateStageScore(
+        { funding_stage: stage }, { prefrerred_investment_stage: backed }, 'STARTUP', 'INVESTOR'
+    );
+    test('a stage the investor backs scores 1.0', () => {
+        expect(score('seed', ['series_b', 'seed'])).toBe(1.0);
     });
-    test('all expected weight keys are present', () => {
-        const expectedKeys = ['sector', 'intent', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'];
-        expectedKeys.forEach(key => {
-            expect(MATCHING_WEIGHTS).toHaveProperty(key);
-        });
+    test('one step away scores 0.5', () => {
+        expect(score('seed', ['series_a'])).toBe(0.5);
     });
-    test('all weights are positive numbers', () => {
-        Object.values(MATCHING_WEIGHTS).forEach(w => {
-            expect(w).toBeGreaterThan(0);
-        });
+    test('further away scores 0', () => {
+        expect(score('seed', ['growth'])).toBe(0);
+    });
+    test('missing stage on either side scores 0', () => {
+        expect(score(null, ['seed'])).toBe(0);
+        expect(score('seed', [])).toBe(0);
+        expect(score('seed', null)).toBe(0);
+    });
+    test('works from the investor side', () => {
+        expect(calculateStageScore(investorProfile, startupProfile, 'INVESTOR', 'STARTUP')).toBe(1.0);
+    });
+    test('returns null for B2B pairs', () => {
+        expect(calculateStageScore(b2bProfile, b2bProfile2, 'B2B', 'B2B')).toBeNull();
+    });
+    test('stage order covers the registration options', () => {
+        expect(FUNDING_STAGE_ORDER).toEqual(['pre_seed', 'seed', 'series_a', 'series_b', 'growth']);
     });
 });
 
-describe('ScoringService — Weight Redistribution', () => {
-    test('null scores have their weights set to 0', () => {
-        const rawScores = {
-            sector: 0.8, intent: 0.9, geo: 0.6,
-            revenue: 0.5, moq: null, completeness: 0.7, exportReady: null
-        };
-        const adjusted = redistributeWeights(rawScores);
-        expect(adjusted.moq.weight).toBe(0);
-        expect(adjusted.exportReady.weight).toBe(0);
+// ─── Weight Config ───────────────────────────────────────────────────────────
+
+describe('ScoringService — Weight Configuration', () => {
+    const weightSets = Object.entries(SCORING_CONFIG).filter(([group]) => group.endsWith('_WEIGHTS'));
+    test.each(weightSets)('%s weights are positive and sum to 100', (_pair, weights) => {
+        const values = Object.values(weights);
+        values.forEach(w => expect(w).toBeGreaterThan(0));
+        expect(values.reduce((a, b) => a + b, 0)).toBe(100);
     });
-    test('redistribution increases applicable weights', () => {
-        const rawScores = {
-            sector: 0.8, intent: 0.9, geo: 0.6,
-            revenue: 0.5, moq: null, completeness: 0.7, exportReady: null
-        };
-        const adjusted = redistributeWeights(rawScores);
-        // sector weight should be higher than the base 25
-        expect(adjusted.sector.weight).toBeGreaterThan(MATCHING_WEIGHTS.sector);
+    test('each role pair gets its own weights', () => {
+        expect(getPairWeights('STARTUP', 'INVESTOR')).toBe(SCORING_CONFIG.STARTUP_INVESTOR_WEIGHTS);
+        expect(getPairWeights('INVESTOR', 'STARTUP')).toBe(SCORING_CONFIG.STARTUP_INVESTOR_WEIGHTS);
+        expect(getPairWeights('B2B', 'B2B')).toBe(SCORING_CONFIG.B2B_B2B_WEIGHTS);
     });
-    test('total redistributed weights equal 100', () => {
-        const rawScores = {
-            sector: 0.8, intent: 0.9, geo: 0.6,
-            revenue: 0.5, moq: null, completeness: 0.7, exportReady: null
-        };
-        const adjusted = redistributeWeights(rawScores);
-        const total = Object.values(adjusted).reduce((sum, { weight }) => sum + weight, 0);
-        expect(total).toBeCloseTo(100, 0);
-    });
-    test('no null scores — weights are unchanged', () => {
-        const rawScores = {
-            sector: 0.8, intent: 0.9, geo: 0.6,
-            revenue: 0.5, moq: 0.7, completeness: 0.7, exportReady: 0.4
-        };
-        const adjusted = redistributeWeights(rawScores);
-        expect(adjusted.sector.weight).toBeCloseTo(MATCHING_WEIGHTS.sector, 1);
+    test('every state on the registration form has a region', () => {
+        const formStates = [
+            'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana',
+            'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur',
+            'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana',
+            'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh',
+            'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir', 'Ladakh', 'Lakshadweep', 'Puducherry'
+        ];
+        expect(Object.keys(STATE_TO_REGION).sort()).toEqual(formStates.map(s => s.toLowerCase()).sort());
     });
 });
 
@@ -411,9 +447,9 @@ describe('ScoringService — calculateScore() total', () => {
         expect(totalScore).toBeGreaterThanOrEqual(0);
         expect(totalScore).toBeLessThanOrEqual(100);
     });
-    test('STARTUP↔INVESTOR: breakdown contains all 7 keys', () => {
+    test('STARTUP↔INVESTOR: breakdown contains every factor', () => {
         const { breakdown } = calculateScore(startupProfile, investorProfile, 'STARTUP', 'INVESTOR');
-        ['sector', 'intent', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'].forEach(key => {
+        ['sector', 'intent', 'stage', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'].forEach(key => {
             expect(breakdown).toHaveProperty(key);
         });
     });
@@ -438,5 +474,31 @@ describe('ScoringService — calculateScore() total', () => {
         };
         const { totalScore: lowScore } = calculateScore(startupProfile, poorInvestor, 'STARTUP', 'INVESTOR');
         expect(highScore).toBeGreaterThan(lowScore);
+    });
+    test('a perfect STARTUP↔INVESTOR match built from registration fields reaches 100', () => {
+        const common = {
+            first_name: 'A', last_name: 'B', organization_name: 'C', short_bio: 'D', state: 'Maharashtra',
+            city: 'Mumbai', primary_sector: ['fintech'], linkedin_profile_url: 'https://linkedin.com/in/a',
+            country: 'IN', continent: 'asia'
+        };
+        const startup = {
+            ...common, startup_intent: 'seed_investment', funding_stage: 'seed',
+            funding_ask_amt_max: 80000000, use_of_funds: 'Hiring'
+        };
+        const investor = {
+            ...common, investor_intent: 'actively_deploying', investor_type: 'vc', investment_thesis: 'Fintech',
+            prefrerred_investment_stage: ['seed'], ticket_size_amt_min: 5000000, ticket_size_amt_max: 50000000,
+            ticket_currency: 'INR', geographic_investment_preference: ['west_india']
+        };
+        const expected = { sector: 25, intent: 20, stage: 20, geo: 10, revenue: 20, moq: 0, completeness: 5, exportReady: 0 };
+        const asStartup = calculateScore(startup, investor, 'STARTUP', 'INVESTOR');
+        expect(asStartup.breakdown).toEqual(expected);
+        expect(asStartup.totalScore).toBe(100);
+        expect(calculateScore(investor, startup, 'INVESTOR', 'STARTUP').breakdown).toEqual(expected);
+
+        const wrongInvestor = { ...investor, prefrerred_investment_stage: ['growth'], geographic_investment_preference: ['south_india'] };
+        const { breakdown } = calculateScore(startup, wrongInvestor, 'STARTUP', 'INVESTOR');
+        expect(breakdown.stage).toBe(0);
+        expect(breakdown.geo).toBe(0);
     });
 });
