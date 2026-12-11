@@ -1,21 +1,24 @@
 'use strict';
 
+const scoringService = require('../../matching/scoringService');
 const {
-    calculateScore,
     calculateSectorScore,
     calculateIntentScore,
-    calculateRevenueScore,
     calculateMoqScore,
     calculateCompletenessScore,
     calculateExportScore,
     calculateStageScore,
-    getPairWeights,
     jaccardSimilarity,
     getSectorValues,
     getIntentValue
-} = require('../../matching/scoringService');
+} = scoringService;
+const { DEFAULT_SCORING_CONFIG: SCORING_CONFIG } = require('../../matching/matchingConfig');
 
-const { PAIR_WEIGHTS, STATE_TO_REGION, FUNDING_STAGE_ORDER } = require('../../matching/matchingConfig');
+const calculateScore = (...args) => scoringService.calculateScore(...args, SCORING_CONFIG);
+const calculateRevenueScore = (...args) => scoringService.calculateRevenueScore(...args, SCORING_CONFIG);
+const getPairWeights = (...args) => scoringService.getPairWeights(...args, SCORING_CONFIG);
+
+const { STATE_TO_REGION, FUNDING_STAGE_ORDER } = require('../../matching/matchingConfig');
 
 // ─── Mock profiles ───────────────────────────────────────────────────────────
 
@@ -408,15 +411,16 @@ describe('ScoringService — Stage Score', () => {
 // ─── Weight Config ───────────────────────────────────────────────────────────
 
 describe('ScoringService — Weight Configuration', () => {
-    test.each(Object.entries(PAIR_WEIGHTS))('%s weights are positive and sum to 100', (_pair, weights) => {
+    const weightSets = Object.entries(SCORING_CONFIG).filter(([group]) => group.endsWith('_WEIGHTS'));
+    test.each(weightSets)('%s weights are positive and sum to 100', (_pair, weights) => {
         const values = Object.values(weights);
         values.forEach(w => expect(w).toBeGreaterThan(0));
         expect(values.reduce((a, b) => a + b, 0)).toBe(100);
     });
     test('each role pair gets its own weights', () => {
-        expect(getPairWeights('STARTUP', 'INVESTOR')).toBe(PAIR_WEIGHTS.STARTUP_INVESTOR);
-        expect(getPairWeights('INVESTOR', 'STARTUP')).toBe(PAIR_WEIGHTS.STARTUP_INVESTOR);
-        expect(getPairWeights('B2B', 'B2B')).toBe(PAIR_WEIGHTS.B2B_B2B);
+        expect(getPairWeights('STARTUP', 'INVESTOR')).toBe(SCORING_CONFIG.STARTUP_INVESTOR_WEIGHTS);
+        expect(getPairWeights('INVESTOR', 'STARTUP')).toBe(SCORING_CONFIG.STARTUP_INVESTOR_WEIGHTS);
+        expect(getPairWeights('B2B', 'B2B')).toBe(SCORING_CONFIG.B2B_B2B_WEIGHTS);
     });
     test('every state on the registration form has a region', () => {
         const formStates = [

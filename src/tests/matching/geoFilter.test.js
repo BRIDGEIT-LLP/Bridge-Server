@@ -1,6 +1,10 @@
 'use strict';
 
-const { calculateGeoScore, calculateLocationScore } = require('../../matching/geoFilterService');
+const geoFilterService = require('../../matching/geoFilterService');
+const { DEFAULT_SCORING_CONFIG: SCORING_CONFIG } = require('../../matching/matchingConfig');
+
+const calculateGeoScore = (...args) => geoFilterService.calculateGeoScore(...args, SCORING_CONFIG);
+const calculateLocationScore = (...args) => geoFilterService.calculateLocationScore(...args, SCORING_CONFIG);
 
 describe('GeoFilterService — calculateGeoScore()', () => {
 

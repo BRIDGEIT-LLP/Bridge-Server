@@ -2,35 +2,19 @@
 
 /**
  * Matching Engine Configuration
- * 
- * All weights, rules, and mappings are centralized here for easy maintenance.
- * Future goal: store in DB and configure from admin panel.
+ *
+ * Scoring values are in the matching_config table (matchingRepository.getScoringConfig).
+ * Rules and mappings tied to the registration form or to the code stay here.
  */
 
-// Scoring weights per role pair. Each set must sum to 100; a factor that is not listed does not apply to the pair.
-const PAIR_WEIGHTS = {
-    STARTUP_INVESTOR: {
-        sector: 25,
-        intent: 20,
-        stage: 20,
-        revenue: 20,
-        geo: 10,
-        completeness: 5
-    },
-    B2B_B2B: {
-        sector: 25,
-        intent: 20,
-        geo: 15,
-        revenue: 15,
-        moq: 10,
-        completeness: 10,
-        exportReady: 5
-    }
+// Fallback scoring values, used when the matching_config table cannot be read or a value is missing from it
+const DEFAULT_SCORING_CONFIG = {
+    STARTUP_INVESTOR_WEIGHTS: { sector: 25, intent: 20, stage: 20, revenue: 20, geo: 10, completeness: 5 },
+    B2B_B2B_WEIGHTS: { sector: 25, intent: 20, geo: 15, revenue: 15, moq: 10, completeness: 10, exportReady: 5 },
+    REGION_SCORES: { match: 1.0, oneWay: 0.7, unknown: 0.5, b2bMismatch: 0.3, mismatch: 0.0 },
+    GEO_SCORES: { sameCountry: 1.0, sameContinent: 0.6, international: 0.3 },
+    GENERAL: { minRoundShare: 0.1, matchesLimit: 10 }
 };
-
-// Limit of profiles to return in the API response (based on score)
-const MATCHES_LIMIT = 10;
-
 
 // Valid role-pair combinations for matching eligibility
 const ELIGIBLE_ROLE_PAIRS = [
@@ -55,25 +39,6 @@ const REVENUE_BAND_ORDER = ['lt_1cr', '1_10cr', '10_50cr', '50_250cr', 'gt_250cr
 
 // Funding stages in order, shared by user.funding_stage and user.prefrerred_investment_stage
 const FUNDING_STAGE_ORDER = ['pre_seed', 'seed', 'series_a', 'series_b', 'growth'];
-
-// Funding rounds are shared, so an investor's largest cheque only has to cover this share of the ask
-const MIN_ROUND_SHARE = 0.1;
-
-// Geographic proximity scoring tiers
-const GEO_SCORES = {
-    sameCountry: 1.0,
-    sameContinent: 0.6,
-    international: 0.3
-};
-
-// Region scoring for two profiles in the same country
-const REGION_SCORES = {
-    match: 1.0,
-    oneWay: 0.7,        // B2B: only one side sells where the other is based
-    unknown: 0.5,       // state or regions not filled in
-    b2bMismatch: 0.3,
-    mismatch: 0.0
-};
 
 // user.state (registration state list) -> region chip stored in geographic_investment_preference / b2b_geography_country
 const STATES_BY_REGION = {
@@ -141,15 +106,11 @@ const COMPLETENESS_FIELDS = {
 };
 
 module.exports = {
-    PAIR_WEIGHTS,
-    MATCHES_LIMIT,
+    DEFAULT_SCORING_CONFIG,
     ELIGIBLE_ROLE_PAIRS,
     CONNECTABLE_ROLE_PAIRS,
     REVENUE_BAND_ORDER,
     FUNDING_STAGE_ORDER,
-    MIN_ROUND_SHARE,
-    GEO_SCORES,
-    REGION_SCORES,
     STATE_TO_REGION,
     INTENT_COMPATIBILITY,
     COMPLETENESS_FIELDS
