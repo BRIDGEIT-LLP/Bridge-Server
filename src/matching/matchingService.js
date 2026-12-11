@@ -88,7 +88,7 @@ const getMatches = async (profileId, userRole) => {
             const candidateRole = candidate.role_code;
 
             // Calculate weighted score and breakdown
-            const { totalScore, breakdown } = scoringService.calculateScore(
+            const { totalScore, breakdown, weights } = scoringService.calculateScore(
                 sourceProfile,
                 candidate,
                 sourceRole,
@@ -99,7 +99,8 @@ const getMatches = async (profileId, userRole) => {
             const { rationale, topFactors } = rationaleService.generateRationale(
                 breakdown,
                 sourceProfile,
-                candidate
+                candidate,
+                weights
             );
 
             const matchResponse = {

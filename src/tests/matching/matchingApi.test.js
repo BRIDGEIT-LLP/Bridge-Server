@@ -150,14 +150,14 @@ describe('MatchingService — getMatches()', () => {
         expect(compatibility).toBeLessThanOrEqual(100);
     });
 
-    test('breakdown contains all 7 factor keys', async () => {
+    test('breakdown contains every factor key', async () => {
         matchingRepository.getProfileWithRole.mockResolvedValue(mockStartupProfile);
         matchingRepository.getCandidateProfiles.mockResolvedValue([mockInvestorProfile]);
 
         const result  = await matchingService.getMatches(STARTUP_USER_ID, 'STARTUP');
         const { breakdown } = result.data.matches[0];
 
-        ['sector', 'intent', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'].forEach(key => {
+        ['sector', 'intent', 'stage', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'].forEach(key => {
             expect(breakdown).toHaveProperty(key);
         });
     });
