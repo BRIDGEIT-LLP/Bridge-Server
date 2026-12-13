@@ -273,7 +273,11 @@ const getReferralOverview = async ({ userId, companyId }) => {
                     name: [credit.referred_user?.first_name, credit.referred_user?.last_name].filter(Boolean).join(' ') || 'Member',
                     organization_name: credit.referred_user?.organization_name ?? null,
                     status: credit.status,
-                    applied_at: credit.applied_at ? format(credit.applied_at, 'dd MMM yyyy') : null
+                    applied_at: credit.applied_at ? format(credit.applied_at, 'dd MMM yyyy') : null,
+                    // Applied: when the credit actually applied. Still pending: when they
+                    // redeemed the code (the only date that exists yet) — shown next to
+                    // their name on the Membership screen's referred-list row.
+                    date: format(credit.applied_at ?? credit.created_at, 'dd MMM yyyy')
                 }))
             },
             statusCode: 200
@@ -893,9 +897,35 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, 
  */
 const getInvoices = async ({ userId, companyId }) => {
     try {
-        const transactions = await subscriptionPaymentTransactionRepository.listTransactions(userId, companyId);
+        const [transactions, currentSubscription] = await Promise.all([
+            subscriptionPaymentTransactionRepository.listTransactions(userId, companyId),
+            subscriptionRepository.findCurrentSubscription(userId, companyId)
+        ]);
 
-        const data = transactions.map((tx) => ({
+        // The Discovery trial never creates a payment transaction (nothing was
+        // charged), so it would otherwise be invisible on this screen — add one
+        // synthetic row representing it, ahead of any real transactions, only
+        // while the user is still on it.
+        const trialRow = currentSubscription?.status === 'trial'
+            ? [{
+                transaction_id: -1,
+                invoice_number: null,
+                plan_name: 'Discovery Trial',
+                billing_cycle: null,
+                amount: 0,
+                base_amount: null,
+                gst_amount: null,
+                currency: 'INR',
+                status: 'trial',
+                payment_method: null,
+                paid_at: null,
+                created_at: format(currentSubscription.start_date, 'dd MMM yyyy'),
+                from_date: format(currentSubscription.start_date, 'dd MMM yyyy'),
+                to_date: format(currentSubscription.end_date, 'dd MMM yyyy')
+            }]
+            : [];
+
+        const data = [...trialRow, ...transactions.map((tx) => ({
             transaction_id: tx.id,
             invoice_number: tx.invoice_number,
             plan_name: tx.plan?.plan_name ?? null,
@@ -919,7 +949,7 @@ const getInvoices = async ({ userId, companyId }) => {
             // invoice_number.
             from_date: tx.status === 'success' && tx.subscription?.start_date ? format(tx.subscription.start_date, 'dd MMM yyyy') : null,
             to_date: tx.status === 'success' && tx.subscription?.end_date ? format(tx.subscription.end_date, 'dd MMM yyyy') : null
-        }));
+        }))];
 
         return ServiceResponse.success({
             message: SUBSCRIPTION_PAYMENT_MESSAGES.INVOICES_FETCH_SUCCESS,
@@ -1023,6 +1053,50 @@ const cancelSubscription = async ({ userId, companyId }) => {
         errorLogger.error(error);
         return ServiceResponse.error({
             message: SUBSCRIPTION_PAYMENT_MESSAGES.CANCEL_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * "Keep my membership" — undoes a cancelSubscription() while the current
+ * period is still active (end_date hasn't passed, status is still 'active').
+ * Once the period actually ends (status moves to 'suspended'/'cancelled')
+ * there's nothing left to undo — the user would see the plan picker instead.
+ */
+const reactivateSubscription = async ({ userId, companyId }) => {
+    try {
+        const subscription = await subscriptionRepository.getActiveSubscription(userId, companyId);
+
+        if (!subscription) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.NO_ACTIVE_SUBSCRIPTION_TO_REACTIVATE,
+                statusCode: 404
+            });
+        }
+
+        if (!subscription.cancel_at_period_end) {
+            return ServiceResponse.error({
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.NOT_PENDING_CANCELLATION,
+                statusCode: 400
+            });
+        }
+
+        await subscriptionRepository.clearCancelAtPeriodEnd(subscription.id, userId);
+
+        return ServiceResponse.success({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.REACTIVATE_SUCCESS,
+            data: {
+                subscription_id: subscription.id,
+                end_date: format(subscription.end_date, 'dd MMM yyyy'),
+                cancel_at_period_end: false
+            },
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.REACTIVATE_FAILED,
             statusCode: 500
         });
     }
@@ -1407,6 +1481,7 @@ module.exports = {
     getInvoices,
     getInvoiceDetail,
     cancelSubscription,
+    reactivateSubscription,
     handleRazorpayWebhook,
     checkWriteRestriction,
     getReferralOverview,

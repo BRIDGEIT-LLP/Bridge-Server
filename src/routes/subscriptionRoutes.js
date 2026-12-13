@@ -46,6 +46,9 @@ router.get('/invoices/:transactionId/pdf', authMiddleware, authorize(PERMISSIONS
 // POST /api/v1/subscriptions/cancel — stop auto-renewal at the end of the current period
 router.post('/cancel', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.CANCEL_SUBSCRIPTION), subscriptionController.cancelSubscription);
 
+// POST /api/v1/subscriptions/reactivate — "Keep my membership", undoes a pending cancellation
+router.post('/reactivate', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.CANCEL_SUBSCRIPTION), subscriptionController.reactivateSubscription);
+
 // GET /api/v1/subscriptions/referral — the authenticated user's referral code + who they've referred
 router.get('/referral', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.VIEW_REFERRAL), subscriptionController.getReferral);
 

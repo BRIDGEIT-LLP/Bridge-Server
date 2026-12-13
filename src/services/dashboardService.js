@@ -155,6 +155,13 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
             ? await getTrialDaysRemaining(userId).catch((err) => { errorLogger.error(err); return null; })
             : null;
 
+        // Status/grace details for the Home screen's payment-failure banner — a
+        // failed lookup must leave both `null` rather than hiding a real 'grace'
+        // state, same reasoning as hasActiveSubscription above.
+        const currentSubscriptionResult = await subscriptionService.getUserSubscription({ userId, companyId })
+            .catch((err) => { errorLogger.error(err); return null; });
+        const currentSubscription = currentSubscriptionResult?.success ? currentSubscriptionResult.data : null;
+
         return ServiceResponse.success({
             message: DASHBOARD_MESSAGES.FETCH_SUCCESS,
             data: {
@@ -170,6 +177,8 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
                 membership: {
                     hasActiveSubscription,
                     trialDaysRemaining,
+                    status: currentSubscription?.status ?? null,
+                    gracePeriodEndsAt: currentSubscription?.grace_period_ends_at ?? null,
                 },
                 vouch: await getVouchData(userId, companyId).catch((err) => {
                     errorLogger.error(err);

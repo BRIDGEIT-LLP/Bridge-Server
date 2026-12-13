@@ -388,6 +388,40 @@ const cancelSubscription = async (req, res) => {
 };
 
 /**
+ * POST /api/v1/subscriptions/reactivate
+ * "Keep my membership" — undoes a pending cancellation while the current
+ * period is still active.
+ */
+const reactivateSubscription = async (req, res) => {
+    try {
+        const userId = req.userId;
+        const companyId = req.companyId;
+
+        const result = await subscriptionService.reactivateSubscription({ userId, companyId });
+
+        if (!result.success) {
+            return HttpResponse.error(res, {
+                message: result.message,
+                statusCode: result.statusCode
+            });
+        }
+
+        return HttpResponse.success(res, {
+            message: result.message,
+            data: result.data,
+            statusCode: result.statusCode
+        });
+    } catch (error) {
+        console.error(error);
+        errorLogger.error(error);
+        return HttpResponse.error(res, {
+            message: SUBSCRIPTION_PAYMENT_MESSAGES.REACTIVATE_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
  * POST /api/v1/subscriptions/webhook
  * No auth middleware — Razorpay calls this directly with no session cookie.
  * Authenticity comes entirely from the X-Razorpay-Signature HMAC, verified in
@@ -505,6 +539,7 @@ module.exports = {
     getInvoiceDetail,
     downloadInvoicePdf,
     cancelSubscription,
+    reactivateSubscription,
     handleWebhook,
     getReferral,
     logPaywallPrompt
