@@ -1070,7 +1070,7 @@ const reactivateSubscription = async ({ userId, companyId }) => {
 
         if (!subscription) {
             return ServiceResponse.error({
-                message: SUBSCRIPTION_PAYMENT_MESSAGES.NO_ACTIVE_SUBSCRIPTION_TO_CANCEL,
+                message: SUBSCRIPTION_PAYMENT_MESSAGES.NO_ACTIVE_SUBSCRIPTION_TO_REACTIVATE,
                 statusCode: 404
             });
         }

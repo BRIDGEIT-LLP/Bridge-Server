@@ -995,6 +995,7 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     ALREADY_CANCELLED: 'This subscription is already set to cancel at the end of the current period',
     CANCEL_SUCCESS: 'Your membership will not renew after the current period ends',
     CANCEL_FAILED: 'Error encountered while cancelling the subscription',
+    NO_ACTIVE_SUBSCRIPTION_TO_REACTIVATE: 'No active subscription found to reactivate',
     NOT_PENDING_CANCELLATION: 'This subscription is not scheduled to cancel',
     REACTIVATE_SUCCESS: 'Your membership will continue to renew',
     REACTIVATE_FAILED: 'Error encountered while reactivating the subscription',
