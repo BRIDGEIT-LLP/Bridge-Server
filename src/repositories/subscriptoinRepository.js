@@ -1,22 +1,24 @@
-const { Op } = require('sequelize');
-const { UserSubscription } = require("../models");
+const { UserSubscription } = require('../models');
 
-// 'trial' counts as "has premium access" the same as 'active' (FRD §3.5/§5.1 — the
-// Discovery trial grants full feature access for its window, not a degraded preview).
-// Without this, Phase 9's new trial subscriptions would create a row that silently
-// does nothing, since every premium gate checks this function.
+// Only a paid ('active') subscription counts as premium here. The 'trial' row that
+// KYC approval creates is not a purchase: a trial user stays on the free tier for
+// connection requests (user_limit_config.allowed_connections, seeded from
+// free_trial_connection_limit) and sees the trial countdown on the dashboard.
+// Callers: connectionController (send + usage) and matchingService (limit + the
+// dashboard's hasActiveSubscription). Other trial access checks live in
+// subscriptionRepository and still include 'trial'.
 const findActivePrememiumSubscription = async (companyId, userId) => {
     return await UserSubscription.findOne({
         where: {
             user_id: userId,
             company_id: companyId,
-            status: { [Op.in]: ['active', 'trial'] },
+            status: 'active',
             is_deleted: false
         }
     });
-}
+};
 
 
 module.exports = {
     findActivePrememiumSubscription
-}
+};
