@@ -691,6 +691,9 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
             // 200, not throw and have the outer catch report "payment failed" on
             // a payment that demonstrably succeeded.
             const activatedSubscription = await subscriptionRepository.findSubscriptionById(paymentTransaction.user_subscription_id);
+            // Best-effort — a receipt detail missing must never turn an already-committed
+            // success into an error response.
+            const plan = await subscriptionPlanRepository.getPlanById(paymentTransaction.plan_id).catch(() => null);
             return ServiceResponse.success({
                 message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
                 data: {
@@ -700,7 +703,11 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                     start_date: activatedSubscription ? format(activatedSubscription.start_date, 'dd MMM yyyy') : null,
                     end_date: activatedSubscription ? format(activatedSubscription.end_date, 'dd MMM yyyy') : null,
                     transaction_id: paymentTransaction.id,
-                    gateway_payment_id: paymentTransaction.gateway_payment_id
+                    gateway_payment_id: paymentTransaction.gateway_payment_id,
+                    plan_name: plan?.plan_name ?? null,
+                    amount: Number(paymentTransaction.amount),
+                    invoice_number: paymentTransaction.invoice_number ?? null,
+                    payment_method: paymentTransaction.payment_method ?? null
                 },
                 statusCode: 200
             });
@@ -730,6 +737,9 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         // calendar year on a payment right at a year boundary.
         const paidAt = new Date();
         let claimed;
+        // Populated inside the `claimed` block below; stays null if assigning it
+        // failed (best-effort) or this call lost the claim race.
+        let invoiceNumber = null;
         try {
             // Atomic claim first — mirrors the referral-credit fix above. If the
             // webhook's own delivery wins this exact race in the gap between our
@@ -808,11 +818,15 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
             // null here, it can be backfilled later; the activation above has
             // already committed regardless.
             try {
-                await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, paidAt);
+                invoiceNumber = await subscriptionPaymentTransactionRepository.assignInvoiceNumber(paymentTransaction.id, paidAt);
             } catch (invoiceError) {
                 errorLogger.error(invoiceError);
             }
         }
+
+        // Best-effort — a missing plan name must never turn an already-committed
+        // payment into an error response (BRDG099 receipt details).
+        const plan = await subscriptionPlanRepository.getPlanById(paymentTransaction.plan_id).catch(() => null);
 
         return ServiceResponse.success({
             message: SUBSCRIPTION_PAYMENT_MESSAGES.PAYMENT_VERIFY_SUCCESS,
@@ -823,7 +837,11 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
                 start_date: activatedSubscription ? format(activatedSubscription.start_date, 'dd MMM yyyy') : null,
                 end_date: activatedSubscription ? format(activatedSubscription.end_date, 'dd MMM yyyy') : null,
                 transaction_id: paymentTransaction.id,
-                gateway_payment_id: razorpayPaymentId
+                gateway_payment_id: razorpayPaymentId,
+                plan_name: plan?.plan_name ?? null,
+                amount: Number(paymentTransaction.amount),
+                invoice_number: invoiceNumber,
+                payment_method: paymentTransaction.payment_method ?? null
             },
             statusCode: 200
         });
@@ -866,9 +884,11 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, 
             } else {
                 // The user closed the checkout without ever attempting a payment —
                 // nothing was actually declined, so no notification or grace-period
-                // escalation; just record that this order didn't go through.
-                await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
-                    failureReason: reason || 'Cancelled by user',
+                // escalation; just record that this order didn't go through. A
+                // distinct 'cancelled' status (not 'failed') so invoice history
+                // doesn't read a voluntary close as a declined payment (BRDG105).
+                await subscriptionPaymentTransactionRepository.markCancelled(paymentTransaction.id, {
+                    reason: reason || 'Cancelled by user',
                     updatedById: userId
                 });
             }
@@ -1286,6 +1306,52 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
 };
 
 /**
+ * Reconciliation job (BRDG098) — a transaction that's still 'pending' long
+ * after creation got neither a webhook delivery nor a client-reported
+ * dismiss/decline (e.g. the server was unreachable at that exact moment, or
+ * the browser tab closed/crashed mid-payment). Left alone, it would show as
+ * "pending" in invoice history forever.
+ *
+ * Deliberately does NOT call applyPaymentFailureEscalation (no "Payment
+ * failed" notification, no grace-period escalation) — a stale row here could
+ * just as easily be a renewal checkout the user opened and walked away from
+ * without ever attempting a payment (createCheckoutOrder creates the
+ * 'pending' row the moment checkout opens, before any attempt). Treating
+ * every one of those as a declined renewal would be the exact bug BRDG105
+ * exists to avoid, except at the scale of a whole abandoned-checkout cohort
+ * instead of one dismiss click — two abandoned renewal opens could wrongly
+ * push a paying member into grace. Marked 'cancelled' (markCancelled), same
+ * as a voluntary checkout dismiss, and silently — if this was actually a
+ * genuinely failed/abandoned payment, nothing is lost by staying quiet about
+ * it; a real decline still gets its own notification via the webhook or the
+ * client-reported path, whichever fires. `cancelled` also stays in
+ * findPendingByGatewayOrderId's allowlist, so a genuinely late success
+ * (e.g. slow UPI collect) still verifies/activates correctly after this runs.
+ * Called from subscriptionJobs.js on the same hourly cadence as the other
+ * subscription-maintenance jobs.
+ */
+const expireStalePendingTransactions = async () => {
+    const cutoff = new Date(Date.now() - SUBSCRIPTION_CONFIG.STALE_PENDING_TIMEOUT_MINUTES * 60 * 1000);
+    const stale = await subscriptionPaymentTransactionRepository.findStalePendingTransactions(cutoff);
+
+    let expiredCount = 0;
+    for (const paymentTransaction of stale) {
+        // Per-row try/catch — one bad row must never abort the rest of the batch.
+        try {
+            // eslint-disable-next-line no-await-in-loop -- sequential by design, mirrors subscriptionJobs.js's own per-row loops
+            const updatedCount = await subscriptionPaymentTransactionRepository.markCancelled(paymentTransaction.id, {
+                reason: 'Timed out — no confirmation received',
+                updatedById: paymentTransaction.user_id
+            });
+            if (updatedCount) expiredCount += 1;
+        } catch (rowError) {
+            errorLogger.error(rowError);
+        }
+    }
+    return expiredCount;
+};
+
+/**
  * Dispatches a verified webhook event to the right handler. Unknown event
  * types are recorded (by the caller) but otherwise ignored.
  */
@@ -1478,6 +1544,7 @@ module.exports = {
     createCheckoutOrder,
     verifyCheckoutPayment,
     markCheckoutFailed,
+    expireStalePendingTransactions,
     getInvoices,
     getInvoiceDetail,
     cancelSubscription,
