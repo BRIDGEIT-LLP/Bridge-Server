@@ -164,7 +164,7 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
         // reported as "not subscribed", or a paying member would be shown the
         // trial upsell.
         const subscriptionLookupFailed = currentSubscriptionResult === null
-            || (currentSubscriptionResult.success === false && currentSubscriptionResult.statusCode === 500);
+            || (currentSubscriptionResult.success === false && currentSubscriptionResult.statusCode !== 404);
         const hasActiveSubscription = subscriptionLookupFailed
             ? null
             : currentSubscription?.status === 'active';
