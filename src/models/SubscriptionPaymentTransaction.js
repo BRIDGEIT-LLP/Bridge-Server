@@ -114,7 +114,7 @@ module.exports = (sequelize) => {
         },
 
         status: {
-            type: DataTypes.ENUM('pending', 'success', 'failed', 'refunded'),
+            type: DataTypes.ENUM('pending', 'cancelled', 'success', 'failed', 'refunded'),
             allowNull: false,
             defaultValue: 'pending'
         },

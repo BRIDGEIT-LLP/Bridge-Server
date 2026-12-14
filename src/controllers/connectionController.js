@@ -3,7 +3,9 @@
 const { errorLogger } = require('../configs/logger');
 const connectionService = require('../services/connectionService');
 const subscriptionService = require('../services/subscriptionService');
+const matchingEventRepository = require('../repositories/matchingEventRepository');
 const HttpResponse = require('../utils/HttpResponse');
+const { MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
 
 const sendConnectionRequest = async (req, res, next) => {
     try {
@@ -70,6 +72,18 @@ const sendConnectionRequest = async (req, res, next) => {
         if (!result.success) {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
         }
+
+        // 6. Log the matching event. Not awaited — a logging failure must not fail a sent request.
+        matchingEventRepository.logMatchingEvent({
+            userId,
+            userCompanyId: companyId,
+            userRoleId: roleId,
+            matchProfileId: recipientUserId,
+            matchCompanyId: result.data.recipient_company_id,
+            matchRoleId: result.data.recipient_role_id,
+            compatibilityScore: matchPercentage ?? null,
+            action: MATCHING_EVENT_ACTIONS.CONNECTION_SENT
+        }).catch((error) => errorLogger.error(error));
 
         return HttpResponse.success(res, { data: result.data, message: result.message, statusCode: result.statusCode });
 

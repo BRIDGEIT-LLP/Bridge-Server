@@ -957,7 +957,12 @@ const SUBSCRIPTION_CONFIG = {
     EARLY_RENEWAL_WINDOW_DAYS: 7,
     // Fallback used only if the configured trial-days value is missing/invalid —
     // matches the existing free-tier trial default (TRIAL_DAYS_LIMITS.FREE).
-    DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE
+    DEFAULT_TRIAL_DAYS: TRIAL_DAYS_LIMITS.FREE,
+    // A checkout that's still 'pending' this long after creation (no webhook,
+    // no client-reported dismiss/decline — e.g. the server was down at that
+    // moment) is treated as failed by the stale-pending reconciliation job
+    // (BRDG098), rather than staying "pending" forever.
+    STALE_PENDING_TIMEOUT_MINUTES: 30
 };
 
 // Seller-of-record details printed on every invoice. PLACEHOLDER (2026-12-08):
@@ -995,6 +1000,10 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     ALREADY_CANCELLED: 'This subscription is already set to cancel at the end of the current period',
     CANCEL_SUCCESS: 'Your membership will not renew after the current period ends',
     CANCEL_FAILED: 'Error encountered while cancelling the subscription',
+    NO_ACTIVE_SUBSCRIPTION_TO_REACTIVATE: 'No active subscription found to reactivate',
+    NOT_PENDING_CANCELLATION: 'This subscription is not scheduled to cancel',
+    REACTIVATE_SUCCESS: 'Your membership will continue to renew',
+    REACTIVATE_FAILED: 'Error encountered while reactivating the subscription',
     WEBHOOK_SIGNATURE_INVALID: 'Webhook signature verification failed',
     WEBHOOK_PROCESSED: 'Webhook processed',
     WEBHOOK_DUPLICATE: 'Duplicate webhook delivery ignored',

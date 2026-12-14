@@ -1,12 +1,12 @@
 'use strict';
 
 const {
-    MATCHING_WEIGHTS,
     INTENT_COMPATIBILITY,
     REVENUE_BAND_ORDER,
+    FUNDING_STAGE_ORDER,
     COMPLETENESS_FIELDS
 } = require('./matchingConfig');
-const { calculateGeoScore } = require('./geoFilterService');
+const { calculateLocationScore } = require('./geoFilterService');
 
 /**
  * Returns the sector array for a profile. Every role stores its sectors in the
@@ -92,12 +92,70 @@ const calculateIntentScore = (source, candidate, sourceRole, candidateRole) => {
 };
 
 /**
- * REVENUE COMPATIBILITY (0.0 – 1.0)
- * 
- * B2B↔B2B: Ordinal proximity on REVENUE_BAND_ORDER.
- * Startup↔Investor: Overlap ratio of funding ask range vs ticket size range.
+ * Returns { startup, investor } for a Startup↔Investor pair in either direction, otherwise null.
  */
-const calculateRevenueScore = (source, candidate, sourceRole, candidateRole) => {
+const getStartupAndInvestor = (source, candidate, sourceRole, candidateRole) => {
+    if (sourceRole === 'STARTUP' && candidateRole === 'INVESTOR') return { startup: source, investor: candidate };
+    if (sourceRole === 'INVESTOR' && candidateRole === 'STARTUP') return { startup: candidate, investor: source };
+    return null;
+};
+
+/** Amount column → number, or null when it is not filled in (0 is a valid amount). */
+const toAmount = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const amount = Number(value);
+    return Number.isFinite(amount) ? amount : null;
+};
+
+/**
+ * FUNDING FIT (0.0 – 1.0): can this investor take part in the startup's round?
+ *
+ * Registration collects one ask amount (funding_ask_amt_max), so that is compared with the cheque range:
+ *   - ask below the smallest cheque → ask / smallest cheque
+ *   - largest cheque below minRoundShare (scoring config) of the ask → largest cheque / that share
+ *   - otherwise 1.0; the largest cheque may be below the ask, because rounds are shared
+ * Amounts in different currencies cannot be compared → 0.5. Missing amounts → 0.
+ */
+const calculateFundingFit = (startup, investor, config) => {
+    const ask = toAmount(startup.funding_ask_amt_max) ?? toAmount(startup.funding_ask_amt_min);
+    const ticketMin = toAmount(investor.ticket_size_amt_min);
+    const ticketMax = toAmount(investor.ticket_size_amt_max);
+    if (!ask || ask < 0 || ticketMin === null || !ticketMax) return 0;
+
+    if ((startup.funding_currency || 'INR') !== (investor.ticket_currency || 'INR')) return 0.5;
+
+    if (ask < ticketMin) return ask / ticketMin;
+    return Math.min(ticketMax / (ask * config.GENERAL.minRoundShare), 1.0);
+};
+
+/**
+ * FUNDING STAGE MATCH (0.0 – 1.0)
+ *
+ * Startup↔Investor only: the startup's stage is one the investor backs = 1.0, one step away = 0.5.
+ * Returns null if not applicable.
+ */
+const calculateStageScore = (source, candidate, sourceRole, candidateRole) => {
+    const pair = getStartupAndInvestor(source, candidate, sourceRole, candidateRole);
+    if (!pair) return null;
+
+    const stageIdx = FUNDING_STAGE_ORDER.indexOf(normalizeText(pair.startup.funding_stage));
+    const backed = (pair.investor.prefrerred_investment_stage || [])
+        .map(s => FUNDING_STAGE_ORDER.indexOf(normalizeText(s)))
+        .filter(idx => idx !== -1);
+    if (stageIdx === -1 || backed.length === 0) return 0;
+
+    const distance = Math.min(...backed.map(idx => Math.abs(idx - stageIdx)));
+    if (distance === 0) return 1.0;
+    return distance === 1 ? 0.5 : 0;
+};
+
+/**
+ * REVENUE COMPATIBILITY (0.0 – 1.0)
+ *
+ * B2B↔B2B: Ordinal proximity on REVENUE_BAND_ORDER.
+ * Startup↔Investor: funding ask vs cheque size (calculateFundingFit).
+ */
+const calculateRevenueScore = (source, candidate, sourceRole, candidateRole, config) => {
     // B2B↔B2B: revenue band proximity
     if (sourceRole === 'B2B' && candidateRole === 'B2B') {
         const srcBand  = source.revenue_band;
@@ -113,42 +171,15 @@ const calculateRevenueScore = (source, candidate, sourceRole, candidateRole) => 
         return Math.max(0, 1 - (distance / maxDist));
     }
 
-    // Startup↔Investor: funding range overlap
-    let startup, investor;
-    if (sourceRole === 'STARTUP' && candidateRole === 'INVESTOR') {
-        startup  = source;
-        investor = candidate;
-    } else if (sourceRole === 'INVESTOR' && candidateRole === 'STARTUP') {
-        startup  = candidate;
-        investor = source;
-    } else {
-        return 0; // Not applicable for this pair
-    }
-
-    const askMin    = startup.funding_ask_amt_min;
-    const askMax    = startup.funding_ask_amt_max;
-    const ticketMin = investor.ticket_size_amt_min;
-    const ticketMax = investor.ticket_size_amt_max;
-
-    if (!askMin || !askMax || !ticketMin || !ticketMax) return 0;
-
-    // Calculate overlap of ranges
-    const overlapStart = Math.max(askMin, ticketMin);
-    const overlapEnd   = Math.min(askMax, ticketMax);
-
-    if (overlapStart >= overlapEnd) return 0;
-
-    const overlapSize   = overlapEnd - overlapStart;
-    const smallerRange  = Math.min(askMax - askMin, ticketMax - ticketMin);
-
-    return smallerRange > 0 ? Math.min(overlapSize / smallerRange, 1.0) : 0;
+    const pair = getStartupAndInvestor(source, candidate, sourceRole, candidateRole);
+    return pair ? calculateFundingFit(pair.startup, pair.investor, config) : 0;
 };
 
 /**
  * MOQ COMPATIBILITY (0.0 – 1.0)
  * 
  * B2B↔B2B only: ratio-based — min(a,b)/max(a,b).
- * Returns null if not applicable (signals weight redistribution).
+ * Returns null if not applicable.
  */
 const calculateMoqScore = (source, candidate, sourceRole, candidateRole) => {
     if (sourceRole !== 'B2B' || candidateRole !== 'B2B') return null;
@@ -187,7 +218,7 @@ const calculateCompletenessScore = (profile, roleCode) => {
  * EXPORT READINESS (0.0 – 1.0)
  * 
  * B2B only: yes = 1.0, in_progress = 0.5, no = 0.0.
- * Returns null if not applicable (signals weight redistribution).
+ * Returns null if not applicable.
  */
 const calculateExportScore = (source, candidate, sourceRole, candidateRole) => {
     if (sourceRole !== 'B2B' && candidateRole !== 'B2B') return null;
@@ -204,72 +235,49 @@ const calculateExportScore = (source, candidate, sourceRole, candidateRole) => {
 };
 
 /**
- * Redistributes weights when some factors return null (not applicable).
- * The inapplicable weight is spread proportionally across applicable factors.
+ * Weights for a role pair. Pairs without their own set use the B2B one.
  */
-const redistributeWeights = (rawScores) => {
-    const weights = { ...MATCHING_WEIGHTS };
-    let nullWeight = 0;
-    let applicableTotal = 0;
-
-    // Identify null (inapplicable) factors
-    for (const [key, score] of Object.entries(rawScores)) {
-        if (score === null) {
-            nullWeight += weights[key] || 0;
-        } else {
-            applicableTotal += weights[key] || 0;
-        }
-    }
-
-    // Redistribute null weight proportionally
-    const adjusted = {};
-    for (const [key, score] of Object.entries(rawScores)) {
-        if (score === null) {
-            adjusted[key] = { weight: 0, score: 0 };
-        } else {
-            const baseWeight = weights[key] || 0;
-            const redistributed = applicableTotal > 0
-                ? baseWeight + (baseWeight / applicableTotal) * nullWeight
-                : baseWeight;
-            adjusted[key] = { weight: redistributed, score };
-        }
-    }
-
-    return adjusted;
-};
+const getPairWeights = (sourceRole, candidateRole, config) => (
+    getStartupAndInvestor(null, null, sourceRole, candidateRole)
+        ? config.STARTUP_INVESTOR_WEIGHTS
+        : config.B2B_B2B_WEIGHTS
+);
 
 /**
  * Main scoring function.
- * Calculates all factor scores and returns a total + breakdown.
+ * Calculates all factor scores and returns a total + breakdown, plus the weights used.
+ * The breakdown lists every factor; one that does not apply to the pair is 0.
+ * `config` holds the values from the matching_config table.
  */
-const calculateScore = (sourceProfile, candidateProfile, sourceRole, candidateRole) => {
+const calculateScore = (sourceProfile, candidateProfile, sourceRole, candidateRole, config) => {
     // Calculate raw scores for each factor
     const rawScores = {
         sector:      calculateSectorScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
         intent:      calculateIntentScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
-        geo:         calculateGeoScore(sourceProfile, candidateProfile),
-        revenue:     calculateRevenueScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
+        stage:       calculateStageScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
+        geo:         calculateLocationScore(sourceProfile, candidateProfile, sourceRole, candidateRole, config),
+        revenue:     calculateRevenueScore(sourceProfile, candidateProfile, sourceRole, candidateRole, config),
         moq:         calculateMoqScore(sourceProfile, candidateProfile, sourceRole, candidateRole),
         completeness: calculateCompletenessScore(candidateProfile, candidateRole),
         exportReady: calculateExportScore(sourceProfile, candidateProfile, sourceRole, candidateRole)
     };
 
-    // Redistribute weights for non-applicable factors (null scores)
-    const adjusted = redistributeWeights(rawScores);
+    const weights = getPairWeights(sourceRole, candidateRole, config);
 
     // Calculate weighted scores and total
     const breakdown = {};
     let totalScore = 0;
 
-    for (const [key, { weight, score }] of Object.entries(adjusted)) {
-        const weighted = Math.round(score * weight);
+    for (const [key, score] of Object.entries(rawScores)) {
+        const weighted = Math.round((score ?? 0) * (weights[key] || 0));
         breakdown[key] = weighted;
         totalScore += weighted;
     }
 
     return {
         totalScore: Math.min(totalScore, 100),
-        breakdown
+        breakdown,
+        weights
     };
 };
 
@@ -278,12 +286,13 @@ module.exports = {
     // Export individual calculators for unit testing
     calculateSectorScore,
     calculateIntentScore,
+    calculateStageScore,
     calculateRevenueScore,
     calculateMoqScore,
     calculateCompletenessScore,
     calculateExportScore,
-    calculateGeoScore,
-    redistributeWeights,
+    calculateLocationScore,
+    getPairWeights,
     jaccardSimilarity,
     getSectorValues,
     getIntentValue

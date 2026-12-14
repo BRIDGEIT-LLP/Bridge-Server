@@ -1,6 +1,9 @@
 'use strict';
 
-const { calculateScore } = require('../../matching/scoringService');
+const scoringService = require('../../matching/scoringService');
+const { DEFAULT_SCORING_CONFIG: SCORING_CONFIG } = require('../../matching/matchingConfig');
+
+const calculateScore = (...args) => scoringService.calculateScore(...args, SCORING_CONFIG);
 
 // ─── Mock profiles ────────────────────────────────────────────────────────────
 

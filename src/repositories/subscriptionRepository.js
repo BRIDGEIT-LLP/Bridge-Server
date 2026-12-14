@@ -179,6 +179,24 @@ const setCancelAtPeriodEnd = async (subscriptionId, updatedById) => {
 };
 
 /**
+ * Undoes a pending cancellation — flips cancel_at_period_end/auto_renew back,
+ * so the subscription keeps renewing. Only meaningful while status is still
+ * 'active' (the period hasn't ended yet); the caller checks that first.
+ */
+const clearCancelAtPeriodEnd = async (subscriptionId, updatedById) => {
+    const [updatedCount] = await UserSubscription.update(
+        {
+            cancel_at_period_end: false,
+            auto_renew: true,
+            updated_at: new Date(),
+            updated_by: updatedById
+        },
+        { where: { id: subscriptionId } }
+    );
+    return updatedCount;
+};
+
+/**
  * Increments the consecutive-failure counter for a subscription and returns
  * the new count. Runs outside any caller transaction — a failed webhook
  * delivery shouldn't be blocked by an unrelated DB transaction elsewhere.
@@ -392,6 +410,7 @@ module.exports = {
     findSubscriptionById,
     activateSubscription,
     setCancelAtPeriodEnd,
+    clearCancelAtPeriodEnd,
     extendEndDate,
     incrementFailedAttempt,
     setGracePeriod,

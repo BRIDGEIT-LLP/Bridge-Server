@@ -13,7 +13,8 @@ jest.mock('../../models', () => ({
 // Mock the matching repository so tests are DB-free
 jest.mock('../../matching/matchingRepository', () => ({
     getProfileWithRole: jest.fn(),
-    getCandidateProfiles: jest.fn()
+    getCandidateProfiles: jest.fn(),
+    getScoringConfig: jest.fn()
 }));
 
 // Mock the connection service so tests are DB-free
@@ -49,7 +50,10 @@ const matchingRepository = require('../../matching/matchingRepository');
 const connectionService  = require('../../services/connectionService');
 const subscriptionService = require('../../services/subscriptionService');
 const matchingService    = require('../../matching/matchingService');
-const { MATCHES_LIMIT }  = require('../../matching/matchingConfig');
+const { DEFAULT_SCORING_CONFIG: SCORING_CONFIG } = require('../../matching/matchingConfig');
+
+const MATCHES_LIMIT = SCORING_CONFIG.GENERAL.matchesLimit;
+matchingRepository.getScoringConfig.mockResolvedValue(SCORING_CONFIG);
 
 // ─── Shared mock data ─────────────────────────────────────────────────────────
 
@@ -150,14 +154,14 @@ describe('MatchingService — getMatches()', () => {
         expect(compatibility).toBeLessThanOrEqual(100);
     });
 
-    test('breakdown contains all 7 factor keys', async () => {
+    test('breakdown contains every factor key', async () => {
         matchingRepository.getProfileWithRole.mockResolvedValue(mockStartupProfile);
         matchingRepository.getCandidateProfiles.mockResolvedValue([mockInvestorProfile]);
 
         const result  = await matchingService.getMatches(STARTUP_USER_ID, 'STARTUP');
         const { breakdown } = result.data.matches[0];
 
-        ['sector', 'intent', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'].forEach(key => {
+        ['sector', 'intent', 'stage', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'].forEach(key => {
             expect(breakdown).toHaveProperty(key);
         });
     });
@@ -405,5 +409,32 @@ describe('MatchingService — getMatches()', () => {
 
         expect(result.success).toBe(false);
         expect(result.statusCode).toBe(500);
+    });
+});
+
+// ─── Scoring config from the database ────────────────────────────────────────
+
+describe('MatchingService — scoring config', () => {
+    const INVESTOR_IDS = [INVESTOR_USER_ID, ANOTHER_INVESTOR_ID];
+
+    beforeEach(() => {
+        matchingRepository.getProfileWithRole.mockResolvedValue(mockStartupProfile);
+        matchingRepository.getCandidateProfiles.mockResolvedValue(
+            INVESTOR_IDS.map(id => ({ ...mockInvestorProfile, id }))
+        );
+    });
+
+    test('uses the weights and match limit it is given', async () => {
+        matchingRepository.getScoringConfig.mockResolvedValueOnce({
+            ...SCORING_CONFIG,
+            STARTUP_INVESTOR_WEIGHTS: { sector: 0, intent: 100, stage: 0, revenue: 0, geo: 0, completeness: 0 },
+            GENERAL: { ...SCORING_CONFIG.GENERAL, matchesLimit: 1 }
+        });
+
+        const { data } = await matchingService.getMatches(STARTUP_USER_ID, 'STARTUP');
+
+        expect(data.matches).toHaveLength(1);
+        expect(data.matches[0].breakdown.sector).toBe(0);
+        expect(data.matches[0].breakdown.intent).toBe(data.matches[0].compatibility);
     });
 });

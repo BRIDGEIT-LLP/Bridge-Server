@@ -1,13 +1,12 @@
 'use strict';
 
-const { MATCHING_WEIGHTS } = require('./matchingConfig');
-
 /**
  * Human-readable labels for each scoring factor.
  */
 const FACTOR_LABELS = {
     sector:      'Sector Match',
     intent:      'Intent Match',
+    stage:       'Funding Stage Match',
     geo:         'Geography Match',
     revenue:     'Revenue Compatibility',
     moq:         'MOQ Compatibility',
@@ -18,7 +17,7 @@ const FACTOR_LABELS = {
 /**
  * Generates per-factor rationale sentences based on actual profile data.
  */
-const buildFactorSentence = (factor, score, maxWeight, sourceProfile, candidateProfile) => {
+const buildFactorSentence = (factor, score, maxWeight, sourceProfile, candidateProfile, isFundingPair) => {
     const earned = score;
     const pct = maxWeight > 0 ? earned / maxWeight : 0;
 
@@ -43,18 +42,31 @@ const buildFactorSentence = (factor, score, maxWeight, sourceProfile, candidateP
             if (pct >= 0.4) return `Partially compatible ${readableIntent} intent.`;
             return null;
         }
+        case 'stage': {
+            const stage = candidateProfile.funding_stage || sourceProfile.funding_stage;
+            const readableStage = stage ? stage.replace(/_/g, ' ') : 'funding';
+            if (pct >= 0.8) return `Investor backs ${readableStage} stage startups.`;
+            return 'Close to the investor\'s preferred funding stage.';
+        }
         case 'geo': {
-            const srcCountry  = sourceProfile.country;
-            const candCountry = candidateProfile.country;
-            if (srcCountry && candCountry && srcCountry === candCountry)
-                return `Both operate within ${srcCountry}.`;
-            const srcCont = sourceProfile.continent;
-            const candCont = candidateProfile.continent;
-            if (srcCont && candCont && srcCont === candCont)
-                return `Both based in ${srcCont}.`;
-            return 'International reach potential.';
+            const norm = (v) => (v || '').trim().toLowerCase();
+            const srcCountry  = norm(sourceProfile.country);
+            const candCountry = norm(candidateProfile.country);
+            if (srcCountry && candCountry && srcCountry !== candCountry) {
+                const srcCont = norm(sourceProfile.continent);
+                if (srcCont && srcCont === norm(candidateProfile.continent)) return 'Based on the same continent.';
+                return 'International reach potential.';
+            }
+            if (pct >= 0.9) return 'Strong regional fit.';
+            if (pct >= 0.6) return 'Good regional fit.';
+            return null;
         }
         case 'revenue': {
+            if (isFundingPair) {
+                if (pct >= 0.8) return 'Funding ask fits the investor\'s cheque size.';
+                if (pct >= 0.5) return 'Funding ask is close to the investor\'s cheque size.';
+                return null;
+            }
             if (pct >= 0.8) return 'Compatible revenue scale.';
             if (pct >= 0.5) return 'Broadly similar revenue band.';
             return null;
@@ -85,9 +97,10 @@ const buildFactorSentence = (factor, score, maxWeight, sourceProfile, candidateP
  * @param {Object} breakdown - Score breakdown keyed by factor
  * @param {Object} sourceProfile
  * @param {Object} candidateProfile
+ * @param {Object} weights - Maximum points per factor for this role pair (from calculateScore)
  * @returns {{ rationale: string, topFactors: string[] }}
  */
-const generateRationale = (breakdown, sourceProfile, candidateProfile) => {
+const generateRationale = (breakdown, sourceProfile, candidateProfile, weights) => {
     // Sort factors by earned score (descending) and pick top 3
     const sorted = Object.entries(breakdown)
         .filter(([, score]) => score > 0)
@@ -98,12 +111,15 @@ const generateRationale = (breakdown, sourceProfile, candidateProfile) => {
         .map(([key]) => FACTOR_LABELS[key])
         .filter(Boolean);
 
+    // Only Startup↔Investor weights have a stage factor
+    const isFundingPair = weights.stage !== undefined;
+
     // Build rationale sentences for top factors
     const sentences = sorted
         .slice(0, 3)
         .map(([key, score]) => {
-            const maxWeight = MATCHING_WEIGHTS[key] || 0;
-            return buildFactorSentence(key, score, maxWeight, sourceProfile, candidateProfile);
+            const maxWeight = weights[key] || 0;
+            return buildFactorSentence(key, score, maxWeight, sourceProfile, candidateProfile, isFundingPair);
         })
         .filter(Boolean);
 
