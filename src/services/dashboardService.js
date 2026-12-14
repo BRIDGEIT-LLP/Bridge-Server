@@ -147,20 +147,31 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
             .filter((connection) => connection.status === CONNECTION_STATUS.PENDING)
             .slice(0, REQUESTS_FOR_YOU_LIMIT);
 
-        // `null` here means "unknown" (the matching call failed), distinct from a
-        // confirmed `false` — a failed lookup must never be reported as "not
-        // subscribed", or a paying member would be shown the trial upsell.
-        const hasActiveSubscription = matches ? matches.hasActiveSubscription : null;
-        const trialDaysRemaining = hasActiveSubscription === false
-            ? await getTrialDaysRemaining(userId).catch((err) => { errorLogger.error(err); return null; })
-            : null;
-
-        // Status/grace details for the Home screen's payment-failure banner — a
-        // failed lookup must leave both `null` rather than hiding a real 'grace'
-        // state, same reasoning as hasActiveSubscription above.
+        // Status/grace details for the Home screen's payment-failure banner, and the
+        // authoritative source for whether this user is an active *paying* member.
+        // matches.hasActiveSubscription can't be reused here — it treats 'trial' as
+        // active too (it drives the connection-request cap, where trial users get
+        // the same limit as paid members), which made the "Become a member" banner
+        // never show for a trial user. This checks the real subscription status
+        // instead.
         const currentSubscriptionResult = await subscriptionService.getUserSubscription({ userId, companyId })
             .catch((err) => { errorLogger.error(err); return null; });
         const currentSubscription = currentSubscriptionResult?.success ? currentSubscriptionResult.data : null;
+
+        // `null` means "unknown" (the lookup itself threw or errored) — distinct
+        // from a confirmed `false` (no subscription, or a confirmed
+        // trial/grace/suspended/expired status) — a failed lookup must never be
+        // reported as "not subscribed", or a paying member would be shown the
+        // trial upsell.
+        const subscriptionLookupFailed = currentSubscriptionResult === null
+            || (currentSubscriptionResult.success === false && currentSubscriptionResult.statusCode !== 404);
+        const hasActiveSubscription = subscriptionLookupFailed
+            ? null
+            : currentSubscription?.status === 'active';
+
+        const trialDaysRemaining = currentSubscription?.status === 'trial'
+            ? await getTrialDaysRemaining(userId).catch((err) => { errorLogger.error(err); return null; })
+            : null;
 
         return ServiceResponse.success({
             message: DASHBOARD_MESSAGES.FETCH_SUCCESS,
