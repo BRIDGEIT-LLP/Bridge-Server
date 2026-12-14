@@ -1,32 +1,14 @@
 'use strict';
 
+const { differenceInCalendarDays, parse } = require('date-fns');
 const dashboardRepository = require('../repositories/dashboardRepository');
 const matchingService = require('../matching/matchingService');
 const connectionService = require('./connectionService');
 const dealRoomService = require('./dealRoomService');
-const adminConfigService = require('./adminConfigService');
 const subscriptionService = require('./subscriptionService');
-const userRepository = require('../repositories/userRepository');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { DASHBOARD_MESSAGES, CONNECTION_STATUS, TRIAL_CONFIG_LOOKUP_KEYS, TRIAL_DAYS_LIMITS } = require('../utils/constant');
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-// Days left in the free Discovery trial, counted from signup (user.created_at).
-// Only meaningful for non-subscribers — callers should skip this for members.
-const getTrialDaysRemaining = async (userId) => {
-    const [user, trialDayLimit] = await Promise.all([
-        userRepository.getUserById(userId),
-        adminConfigService.getTrialConfigValue(TRIAL_CONFIG_LOOKUP_KEYS.FREE_TRIAL_DAY, TRIAL_DAYS_LIMITS.FREE),
-    ]);
-    const signupAt = user?.created_at ? new Date(user.created_at) : null;
-    if (!signupAt || Number.isNaN(signupAt.getTime())) {
-        return Number(trialDayLimit) || 0;
-    }
-    const daysElapsed = Math.floor((Date.now() - signupAt.getTime()) / MS_PER_DAY);
-    return Math.max((Number(trialDayLimit) || 0) - daysElapsed, 0);
-};
+const { DASHBOARD_MESSAGES, CONNECTION_STATUS } = require('../utils/constant');
 
 const TOP_INTRODUCTIONS_LIMIT = 3;
 const REQUESTS_FOR_YOU_LIMIT = 5;
@@ -169,8 +151,14 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
             ? null
             : currentSubscription?.status === 'active';
 
+        // Derived from the trial subscription's own end_date — the same value the
+        // Membership screen's own countdown uses (MembershipScreen.tsx's daysUntil)
+        // — rather than recomputed from signup date + the *current* trial-length
+        // config. Recomputing let the two screens drift apart (e.g. an admin
+        // changing the trial length after this user's trial was already created),
+        // showing two different "days left" numbers for the same trial.
         const trialDaysRemaining = currentSubscription?.status === 'trial'
-            ? await getTrialDaysRemaining(userId).catch((err) => { errorLogger.error(err); return null; })
+            ? Math.max(differenceInCalendarDays(parse(currentSubscription.end_date, 'dd MMM yyyy', new Date()), new Date()), 0)
             : null;
 
         return ServiceResponse.success({
