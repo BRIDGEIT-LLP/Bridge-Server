@@ -5,10 +5,11 @@ VALUES
     'Monthly Plan',
     'MONTHLY',
     ARRAY[
-        'Access to all connection suggestions',
-        'Up to 50 active connections per month',
-        'Deal Room with document sharing & chat',
-        'Email and in-app support'
+        'Named introductions with the reason we made each one',
+        '50 introduction requests a month',
+        'Private deal rooms with chat and offers',
+        'Watermarked due diligence vault',
+        'Verified badge on your profile'
     ],
     30,
     true,
@@ -19,11 +20,11 @@ VALUES
     'Yearly Plan',
     'YEARLY',
     ARRAY[
-        'Access to all connection suggestions',
-        'Up to 50 active connections per month',
-        'Deal Room with document sharing & chat',
-        'Priority match suggestions',
-        'Email and in-app support'
+        'Named introductions with the reason we made each one',
+        '50 introduction requests a month',
+        'Private deal rooms with chat and offers',
+        'Watermarked due diligence vault',
+        'Verified badge on your profile'
     ],
     365,
     true,
