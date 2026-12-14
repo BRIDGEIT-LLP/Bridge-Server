@@ -28,7 +28,7 @@ const findPendingByGatewayOrderId = async (gatewayOrderId, userId, companyId) =>
             gateway_order_id: gatewayOrderId,
             user_id: userId,
             company_id: companyId,
-            status: { [Op.in]: ['pending', 'failed', 'success'] },
+            status: { [Op.in]: ['pending', 'cancelled', 'failed', 'success'] },
             is_deleted: false
         }
     });
@@ -182,6 +182,29 @@ const markFailed = async (transactionId, { failureReason, updatedById }, { trans
 };
 
 /**
+ * Marks a pending transaction 'cancelled' — the user closed Razorpay Checkout
+ * without ever attempting a payment, so nothing was actually declined.
+ * Distinct from markFailed: same atomic `WHERE status='pending'` claim, but a
+ * different terminal status so this never shows as "failed" in invoice
+ * history for a payment that was never actually tried (BRDG105).
+ */
+const markCancelled = async (transactionId, { reason, updatedById }, { transaction } = {}) => {
+    const [updatedCount] = await SubscriptionPaymentTransaction.update(
+        {
+            status: 'cancelled',
+            failure_reason: reason,
+            updated_at: new Date(),
+            updated_by: updatedById
+        },
+        {
+            where: { id: transactionId, status: 'pending' },
+            transaction
+        }
+    );
+    return updatedCount;
+};
+
+/**
  * Finds a transaction by gateway order id with no user/company scoping —
  * used by the webhook handler, which authenticates via the Razorpay signature
  * on the whole payload rather than a requesting user's session.
@@ -220,6 +243,23 @@ const findEarliestSuccessfulPaidAt = async (userId) => {
         order: [['paid_at', 'ASC']]
     });
     return tx?.paid_at ?? null;
+};
+
+/**
+ * Transactions still 'pending' past the given cutoff — a checkout that never
+ * resolved either way (no webhook delivery, and the client never reported a
+ * dismiss/decline, e.g. the server was down at that moment or the tab was
+ * closed/crashed mid-payment). Backs the stale-pending reconciliation job
+ * (BRDG098) that would otherwise leave these stuck "pending" forever.
+ */
+const findStalePendingTransactions = async (olderThan) => {
+    return await SubscriptionPaymentTransaction.findAll({
+        where: {
+            status: 'pending',
+            created_at: { [Op.lt]: olderThan },
+            is_deleted: false
+        }
+    });
 };
 
 /**
@@ -284,8 +324,10 @@ module.exports = {
     assignInvoiceNumber,
     markSuccess,
     markFailed,
+    markCancelled,
     countSuccessfulByUser,
     findEarliestSuccessfulPaidAt,
+    findStalePendingTransactions,
     getRevenueSummary,
     listTransactions,
     findTransactionForInvoice

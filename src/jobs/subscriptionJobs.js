@@ -3,6 +3,7 @@
 const cron = require('node-cron');
 const { addDays, format } = require('date-fns');
 const subscriptionRepository = require('../repositories/subscriptionRepository');
+const subscriptionService = require('../services/subscriptionService');
 const notificationService = require('../services/notificationService');
 const { errorLogger } = require('../configs/logger');
 
@@ -124,6 +125,26 @@ const sendExpiryReminders = async () => {
 };
 
 /**
+ * Stale-pending reconciliation (BRDG098) — a checkout stuck 'pending' past
+ * SUBSCRIPTION_CONFIG.STALE_PENDING_TIMEOUT_MINUTES (no webhook, no
+ * client-reported dismiss/decline) gets marked failed instead of staying
+ * "pending" in invoice history forever. Delegates to subscriptionService
+ * since the actual marking reuses applyPaymentFailureEscalation, the same
+ * notification/grace-period logic the webhook and client-reported failure
+ * paths already share.
+ */
+const expireStalePendingTransactions = async () => {
+    try {
+        const expiredCount = await subscriptionService.expireStalePendingTransactions();
+        if (expiredCount > 0) {
+            console.info(`[subscriptionJobs] Expired ${expiredCount} stale pending transaction(s).`);
+        }
+    } catch (error) {
+        errorLogger.error(error);
+    }
+};
+
+/**
  * Registers both jobs on node-cron schedules. Called once from app.js at
  * process startup — this runs inside the same process as the API server,
  * there's no separate worker process in this codebase.
@@ -139,12 +160,17 @@ const registerSubscriptionJobs = () => {
     // Once daily — reminders only need calendar-day granularity.
     cron.schedule('0 9 * * *', sendExpiryReminders);
 
-    console.info('[subscriptionJobs] Registered grace-suspend (hourly), expiry (hourly) and expiry-reminder (daily 09:00) jobs.');
+    // Hourly — same cadence as the grace/expiry jobs; a 30-minute timeout
+    // doesn't need tighter polling than that.
+    cron.schedule('0 * * * *', expireStalePendingTransactions);
+
+    console.info('[subscriptionJobs] Registered grace-suspend (hourly), expiry (hourly), expiry-reminder (daily 09:00) and stale-pending (hourly) jobs.');
 };
 
 module.exports = {
     registerSubscriptionJobs,
     suspendExpiredGraceSubscriptions,
     expireEndedSubscriptions,
-    sendExpiryReminders
+    sendExpiryReminders,
+    expireStalePendingTransactions
 };
