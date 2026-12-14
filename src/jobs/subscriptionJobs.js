@@ -127,11 +127,12 @@ const sendExpiryReminders = async () => {
 /**
  * Stale-pending reconciliation (BRDG098) — a checkout stuck 'pending' past
  * SUBSCRIPTION_CONFIG.STALE_PENDING_TIMEOUT_MINUTES (no webhook, no
- * client-reported dismiss/decline) gets marked failed instead of staying
- * "pending" in invoice history forever. Delegates to subscriptionService
- * since the actual marking reuses applyPaymentFailureEscalation, the same
- * notification/grace-period logic the webhook and client-reported failure
- * paths already share.
+ * client-reported dismiss/decline) gets marked 'cancelled' instead of
+ * staying "pending" in invoice history forever. Quiet by design — no
+ * notification, no grace-period escalation — since a stale row this old
+ * can't be told apart from a renewal checkout the user simply opened and
+ * walked away from; see the full reasoning on
+ * subscriptionService.expireStalePendingTransactions.
  */
 const expireStalePendingTransactions = async () => {
     try {

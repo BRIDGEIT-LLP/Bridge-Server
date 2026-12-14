@@ -1310,12 +1310,23 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
  * after creation got neither a webhook delivery nor a client-reported
  * dismiss/decline (e.g. the server was unreachable at that exact moment, or
  * the browser tab closed/crashed mid-payment). Left alone, it would show as
- * "pending" in invoice history forever and, for a renewal, would let a
- * subscription dodge the grace-period escalation indefinitely just because
- * nobody ever reported the outcome. Treated the same as any other declined
- * attempt — same notification and grace-period rules via
- * applyPaymentFailureEscalation — since from the system's perspective an
- * unconfirmed renewal this old is indistinguishable from a failed one.
+ * "pending" in invoice history forever.
+ *
+ * Deliberately does NOT call applyPaymentFailureEscalation (no "Payment
+ * failed" notification, no grace-period escalation) — a stale row here could
+ * just as easily be a renewal checkout the user opened and walked away from
+ * without ever attempting a payment (createCheckoutOrder creates the
+ * 'pending' row the moment checkout opens, before any attempt). Treating
+ * every one of those as a declined renewal would be the exact bug BRDG105
+ * exists to avoid, except at the scale of a whole abandoned-checkout cohort
+ * instead of one dismiss click — two abandoned renewal opens could wrongly
+ * push a paying member into grace. Marked 'cancelled' (markCancelled), same
+ * as a voluntary checkout dismiss, and silently — if this was actually a
+ * genuinely failed/abandoned payment, nothing is lost by staying quiet about
+ * it; a real decline still gets its own notification via the webhook or the
+ * client-reported path, whichever fires. `cancelled` also stays in
+ * findPendingByGatewayOrderId's allowlist, so a genuinely late success
+ * (e.g. slow UPI collect) still verifies/activates correctly after this runs.
  * Called from subscriptionJobs.js on the same hourly cadence as the other
  * subscription-maintenance jobs.
  */
@@ -1328,8 +1339,11 @@ const expireStalePendingTransactions = async () => {
         // Per-row try/catch — one bad row must never abort the rest of the batch.
         try {
             // eslint-disable-next-line no-await-in-loop -- sequential by design, mirrors subscriptionJobs.js's own per-row loops
-            await applyPaymentFailureEscalation(paymentTransaction, 'Payment timed out — no confirmation received');
-            expiredCount += 1;
+            const updatedCount = await subscriptionPaymentTransactionRepository.markCancelled(paymentTransaction.id, {
+                reason: 'Timed out — no confirmation received',
+                updatedById: paymentTransaction.user_id
+            });
+            if (updatedCount) expiredCount += 1;
         } catch (rowError) {
             errorLogger.error(rowError);
         }
