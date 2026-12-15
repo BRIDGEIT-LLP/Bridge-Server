@@ -131,6 +131,36 @@ const findRestrictedSubscription = async (userId, companyId) => {
 };
 
 /**
+ * Marks a single 'pending' user_subscription row 'cancelled' — used by the
+ * stale-pending reconciliation job (BRDG098) right after it cancels that
+ * row's payment_transaction, so an abandoned/declined/timed-out checkout
+ * doesn't leave its subscription row stuck at 'pending' forever (it was
+ * never otherwise resolved — see subscriptionService.js's
+ * expireStalePendingTransactions). The `status: 'pending'` guard means this
+ * is a no-op if the row already resolved some other way (e.g. a late
+ * webhook activated it) between the transaction being cancelled and this
+ * call running.
+ */
+const markPendingSubscriptionCancelled = async (subscriptionId, cancelledById, { transaction } = {}) => {
+    const [updatedCount] = await UserSubscription.update(
+        {
+            status: 'cancelled',
+            updated_at: new Date(),
+            updated_by: cancelledById
+        },
+        {
+            where: {
+                id: subscriptionId,
+                status: 'pending',
+                is_deleted: false
+            },
+            transaction
+        }
+    );
+    return updatedCount;
+};
+
+/**
  * Fetch a user_subscription row by its primary key, optionally within a transaction.
  */
 const findSubscriptionById = async (subscriptionId, { transaction } = {}) => {
@@ -478,5 +508,6 @@ module.exports = {
     hasAnySubscription,
     findActiveOrGraceSubscription,
     findEndedSubscriptions,
-    expireSubscription
+    expireSubscription,
+    markPendingSubscriptionCancelled
 };
