@@ -917,16 +917,20 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, 
  */
 const getInvoices = async ({ userId, companyId }) => {
     try {
-        const [transactions, currentSubscription] = await Promise.all([
+        const [transactions, everTrialSubscription] = await Promise.all([
             subscriptionPaymentTransactionRepository.listTransactions(userId, companyId),
-            subscriptionRepository.findCurrentSubscription(userId, companyId)
+            subscriptionRepository.findEverTrialSubscription(userId, companyId)
         ]);
 
         // The Discovery trial never creates a payment transaction (nothing was
         // charged), so it would otherwise be invisible on this screen — add one
-        // synthetic row representing it, ahead of any real transactions, only
-        // while the user is still on it.
-        const trialRow = currentSubscription?.status === 'trial'
+        // synthetic row representing it, ahead of any real transactions. Looked
+        // up independent of the *current* subscription/status: converting from
+        // trial to a paid plan flips this same row to 'cancelled' (the trial is
+        // over, not just no-longer-current), so gating this on "is the user
+        // still on trial right now" would make the trial's own history entry
+        // disappear the moment they become a paying member.
+        const trialRow = everTrialSubscription
             ? [{
                 transaction_id: -1,
                 invoice_number: null,
@@ -939,9 +943,9 @@ const getInvoices = async ({ userId, companyId }) => {
                 status: 'trial',
                 payment_method: null,
                 paid_at: null,
-                created_at: format(currentSubscription.start_date, 'dd MMM yyyy'),
-                from_date: format(currentSubscription.start_date, 'dd MMM yyyy'),
-                to_date: format(currentSubscription.end_date, 'dd MMM yyyy')
+                created_at: format(everTrialSubscription.start_date, 'dd MMM yyyy'),
+                from_date: format(everTrialSubscription.start_date, 'dd MMM yyyy'),
+                to_date: format(everTrialSubscription.end_date, 'dd MMM yyyy')
             }]
             : [];
 
