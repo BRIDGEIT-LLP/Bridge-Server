@@ -5,12 +5,14 @@ const { errorLogger } = require('../configs/logger');
 const connectionRepository = require('../repositories/connectionRepository');
 const connectionStatusLogRepository = require('../repositories/connectionStatusLogRepository');
 const userRepository = require('../repositories/userRepository');
+const companyRepository = require('../repositories/companyRepository');
+const { sendTemplatedEmail } = require('./otp.service');
 const userLimitConfigRepository = require('../repositories/userLimitConfigRepository');
 const dealRoomService = require('./dealRoomService');
 const adminConfigService = require('./adminConfigService');
 const { canConnect } = require('../matching/eligibilityService');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { CONNECTION_STATUS, CONNECTION_MESSAGES, CONNECTION_VALID_TRANSITIONS, CONNECTION_REQUEST_LIMITS, TRIAL_CONFIG_LOOKUP_KEYS } = require('../utils/constant');
+const { CONNECTION_STATUS, CONNECTION_MESSAGES, CONNECTION_VALID_TRANSITIONS, CONNECTION_REQUEST_LIMITS, TRIAL_CONFIG_LOOKUP_KEYS, REDIRECT_ROUTES } = require('../utils/constant');
 
 const parseWindowEpoch = (value) => {
     if (value == null || value === '') {
@@ -84,6 +86,63 @@ const validateConnectionLimit = async (userId, requestCount, hasActiveSubscripti
         return ServiceResponse.error({ message: CONNECTION_MESSAGES.CONNECTION_LIMIT_REACHED, statusCode: 403 });
     }
     return ServiceResponse.success({ statusCode: 200 });
+};
+
+/** "New connection request" email to the recipient of a connection request. */
+const sendConnectionRequestEmail = async (connection) => {
+    const [recipient, sender, senderCompany] = await Promise.all([
+        userRepository.getUserById(connection.recipient_user_id),
+        userRepository.getUserById(connection.requester_user_id),
+        companyRepository.getCompanyById(connection.requester_company_id)
+    ]);
+    const fullName = (user) => [user?.first_name, user?.last_name].filter(Boolean).join(' ');
+    // intent is stored as codes, e.g. seeking_distributor -> Seeking Distributor
+    const businessIntent = (connection.bussiness_intent || [])
+        .map((code) => code.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))
+        .join(', ');
+
+    await sendTemplatedEmail(recipient.company_email, 'CONNECTION_REQUEST_RECEIVED', {
+        userName: fullName(recipient) || 'User',
+        senderName: [fullName(sender), senderCompany?.company_name && `(${senderCompany.company_name})`].filter(Boolean).join(' ') || 'a Bridge member',
+        businessIntent: businessIntent || 'Not specified',
+        productServiceDetails: connection.product_service_details || 'Not specified',
+        expectedDealSize: connection.expected_deal_size || 'Not specified',
+        requestUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.DASHBOARD.CONNECTIONS}`
+    });
+};
+
+/** "Request accepted" email to the sender of a connection request, with a link to the new Deal Room. */
+const sendConnectionAcceptedEmail = async ({ connectionId, dealRoomId }) => {
+    const connection = await connectionRepository.findById(connectionId);
+    const [sender, recipient, recipientCompany] = await Promise.all([
+        userRepository.getUserById(connection.requester_user_id),
+        userRepository.getUserById(connection.recipient_user_id),
+        companyRepository.getCompanyById(connection.recipient_company_id)
+    ]);
+    const fullName = (user) => [user?.first_name, user?.last_name].filter(Boolean).join(' ');
+
+    await sendTemplatedEmail(sender.company_email, 'CONNECTION_REQUEST_ACCEPTED', {
+        userName: fullName(sender) || 'User',
+        recipientName: [fullName(recipient), recipientCompany?.company_name && `(${recipientCompany.company_name})`].filter(Boolean).join(' ') || 'a Bridge member',
+        dealRoomUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.DASHBOARD.DEAL_ROOM}/${dealRoomId}`
+    });
+};
+
+/** "Request declined" email to the sender of a connection request. */
+const sendConnectionDeclinedEmail = async ({ connectionId }) => {
+    const connection = await connectionRepository.findById(connectionId);
+    const [sender, recipient, recipientCompany] = await Promise.all([
+        userRepository.getUserById(connection.requester_user_id),
+        userRepository.getUserById(connection.recipient_user_id),
+        companyRepository.getCompanyById(connection.recipient_company_id)
+    ]);
+    const fullName = (user) => [user?.first_name, user?.last_name].filter(Boolean).join(' ');
+
+    await sendTemplatedEmail(sender.company_email, 'CONNECTION_REQUEST_DECLINED', {
+        userName: fullName(sender) || 'User',
+        recipientName: [fullName(recipient), recipientCompany?.company_name && `(${recipientCompany.company_name})`].filter(Boolean).join(' ') || 'a Bridge member',
+        exploreUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.DASHBOARD.EXPLORE}`
+    });
 };
 
 const sendRequest = async ({ requesterUserId, requesterRoleId, requesterCompanyId, requesterRoleCode, recipientUserId, recipientRoleId, recipientCompanyId, personalMessage, bussinessIntent, expectedDealSize, productServiceDetails, matchRationale, matchPercentage }) => {
@@ -245,4 +304,4 @@ const getReceivedConnections = async (userId, roleId) => {
     }
 };
 
-module.exports = { getConnectionBillingWindow, getConnectionRequestsInWindow, getConnectionRequestLimit, validateConnectionLimit, sendRequest, changeStatus, getSentConnections, getReceivedConnections };
+module.exports = { getConnectionBillingWindow, getConnectionRequestsInWindow, getConnectionRequestLimit, validateConnectionLimit, sendRequest, sendConnectionRequestEmail, sendConnectionAcceptedEmail, sendConnectionDeclinedEmail, changeStatus, getSentConnections, getReceivedConnections };

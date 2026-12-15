@@ -35,13 +35,16 @@ const sendTemplatedEmail = async (email, templateKey, params = {}) => {
     if (!template) {
         throw new Error(`Email template not found: ${templateKey}`);
     }
-    await sendEmail({
+    const mail = {
         from: process.env.SES_FROM_EMAIL,
         to: email,
         subject: renderTemplate(template.subject, params),
         html: renderTemplate(template.html_body, params, { escape: true }),
         text: renderTemplate(template.text_body, params)
-    });
+    };
+    // DEBUG: prints the exact mail being sent, with placeholders filled (includes OTPs). Remove before deploying.
+    console.info(`[Email] template=${templateKey} to=${email}\nSubject: ${mail.subject}\n--- HTML ---\n${mail.html}\n--- TEXT ---\n${mail.text}`);
+    await sendEmail(mail);
 };
 
 // templateParams: any extra {{placeholder}} values for the template, e.g. { userName: 'Asha' }.

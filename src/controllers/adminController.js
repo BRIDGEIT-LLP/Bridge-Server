@@ -377,6 +377,19 @@ const kycReviewAction = async (req, res, next) => {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
         }
 
+        if (result.data?.isNewlyApproved) {
+            // Not awaited, and errors are only logged: the approval is already saved, so a failed or
+            // slow email must not break or delay this request.
+            kycService.sendKycApprovedEmail({ companyId: company_id })
+                .catch((error) => errorLogger.error('KYC approval email failed:', error));
+        }
+
+        // A user blocked by this rejection cannot resubmit, so the "please resubmit" email is not sent.
+        if (result.data?.isNewlyRejected && !result.data.isEmailBlocked) {
+            kycService.sendKycRejectedEmail({ companyId: company_id })
+                .catch((error) => errorLogger.error('KYC rejection email failed:', error));
+        }
+
         return HttpResponse.success(res, { message: result.message, data: result.data, statusCode: 200 });
     } catch (error) {
         errorLogger.error(error);
@@ -561,6 +574,12 @@ const updateUserSuspension = async (req, res, next) => {
 
         if (!result.success) {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
+        }
+
+        if (result.data?.isNewlySuspended) {
+            // Not awaited, and errors are only logged: the suspension is already saved.
+            adminService.sendAccountSuspendedEmail({ userId, reason: suspensionReason })
+                .catch((error) => errorLogger.error('Account suspended email failed:', error));
         }
 
         return HttpResponse.success(res, { message: result.message, data: result.data, statusCode: result.statusCode });

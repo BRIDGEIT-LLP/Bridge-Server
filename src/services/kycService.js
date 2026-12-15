@@ -8,7 +8,7 @@ const subscriptionService = require('./subscriptionService');
 const emailBlockService = require('./emailBlockService');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { KYC_MESSAGES, ENCRYPT_DECRYPT_MESSAGES, KYC_STATUS, KYC_DOC_TYPES, KYC_REQUIRED_DOCS, KYC_COMPANY_NUMBER_FIELD, KYC_DOC_SPECS, KYC_DOC_LABEL_OVERRIDES, TRIAL_CONFIG_LOOKUP_KEYS, USER_LIMIT_DEFAULTS, BLOCK_REASONS, EMAIL_BLOCK_MESSAGES } = require('../utils/constant');
+const { KYC_MESSAGES, ENCRYPT_DECRYPT_MESSAGES, KYC_STATUS, KYC_DOC_TYPES, KYC_REQUIRED_DOCS, KYC_COMPANY_NUMBER_FIELD, KYC_DOC_SPECS, KYC_DOC_LABEL_OVERRIDES, TRIAL_CONFIG_LOOKUP_KEYS, USER_LIMIT_DEFAULTS, BLOCK_REASONS, EMAIL_BLOCK_MESSAGES, REDIRECT_ROUTES } = require('../utils/constant');
 const { encrypt, decrypt } = require("../utils/encryption");
 const { PAN_PATTERN } = require('../validations/businessCheckValidation');
 
@@ -16,6 +16,51 @@ const AADHAAR_PATTERN = /^[0-9]{12}$/;
 // Roles we do not know keep the original identity-document pair.
 const DEFAULT_REQUIRED_DOCS = ['AADHAAR', 'PAN'];
 const userRepository = require('../repositories/userRepository');
+const { sendTemplatedEmail } = require('./otp.service');
+
+/** "Verification submission received" email. The login link uses FRONTEND_BASE_URL from the environment's .env. */
+const sendKycSubmissionReceivedEmail = async ({ companyId, userId }) => {
+    const [company, user] = await Promise.all([
+        companyRepository.getCompanyById(companyId),
+        userRepository.getUserById(userId)
+    ]);
+    await sendTemplatedEmail(company.company_email, 'KYC_SUBMISSION_RECEIVED', {
+        userName: [user?.first_name, user?.last_name].filter(Boolean).join(' ') || 'User',
+        loginUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.AUTH.LOGIN}`
+    });
+};
+
+/** "Verification approved" and "profile is active" emails, sent after an admin approves a company's KYC. */
+const sendKycApprovedEmail = async ({ companyId }) => {
+    const [company, users, trialDays] = await Promise.all([
+        companyRepository.getCompanyById(companyId),
+        companyRepository.getCompanyUser(companyId),
+        adminConfigService.getTrialConfigValue(TRIAL_CONFIG_LOOKUP_KEYS.FREE_TRIAL_DAY, USER_LIMIT_DEFAULTS.ALLOWED_FREE_TRIAL_DAYS)
+    ]);
+    const values = {
+        userName: [users[0]?.first_name, users[0]?.last_name].filter(Boolean).join(' ') || 'User',
+        trialDays,
+        loginUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.AUTH.LOGIN}`
+    };
+    await Promise.all([
+        sendTemplatedEmail(company.company_email, 'KYC_APPROVED', values),
+        sendTemplatedEmail(company.company_email, 'PROFILE_ACTIVATED', values)
+    ]);
+};
+
+/** "Verification unsuccessful" email, sent after an admin rejects a company's KYC. */
+const sendKycRejectedEmail = async ({ companyId }) => {
+    const [company, users] = await Promise.all([
+        companyRepository.getCompanyById(companyId),
+        companyRepository.getCompanyUser(companyId)
+    ]);
+    await sendTemplatedEmail(company.company_email, 'KYC_REJECTED', {
+        userName: [users[0]?.first_name, users[0]?.last_name].filter(Boolean).join(' ') || 'User',
+        rejectionReason: company.kyc_rejection_reason,
+        resubmissionUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.REGISTRATION.PENDING_KYC_APPROVAL}`,
+        supportEmail: process.env.SUPPORT_EMAIL
+    });
+};
 
 const createKycInfo = async (records, { roleCode, draft = false } = {}) => {
     const transaction = await sequelize.transaction();
@@ -78,7 +123,11 @@ const createKycInfo = async (records, { roleCode, draft = false } = {}) => {
         // queue — without this the user stays on the "Verification Unsuccessful" screen.
         const companyId = normalized[0].company_id;
         const company = await companyRepository.getCompanyById(companyId);
+        // True when this request puts the KYC into the review queue (first complete upload, or a
+        // resubmission after a rejection), so the "submission received" email goes out once.
+        let submittedForReview = false;
         if (!draft && company?.kyc_status === KYC_STATUS.REJECTED) {
+            submittedForReview = true;
             await companyRepository.updateKycStatus(
                 companyId,
                 { isKycVerified: false, status: KYC_STATUS.PENDING, rejectionReason: null },
@@ -102,13 +151,15 @@ const createKycInfo = async (records, { roleCode, draft = false } = {}) => {
             const hasAllRequiredDocs = requiredDocs.every(type => uploadedTypes.has(type));
             if (hasAllRequiredDocs) {
                 await companyRepository.markKycUploaded(companyId, { transaction });
+                submittedForReview = true;
             }
         }
 
         await transaction.commit();
+
         return ServiceResponse.success({
             message: 'KYC documents created successfully.',
-            data: { records: saved },
+            data: { records: saved, submittedForReview },
             statusCode: 201
         });
     } catch (error) {
@@ -568,8 +619,13 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
         return ServiceResponse.success({
             message: KYC_MESSAGES.REVIEW_ACTION_SUCCESS,
             data: action === 'reject'
-                ? { ...data, kycRejectionCount, maxRejections: rejectionLimit, isEmailBlocked }
-                : data,
+                ? {
+                    ...data, kycRejectionCount, maxRejections: rejectionLimit, isEmailBlocked,
+                    // false when an already rejected company is rejected again (double click, retry)
+                    isNewlyRejected: existingCompany.kyc_status !== KYC_STATUS.REJECTED
+                }
+                // false when an already approved company is approved again (double click, retry)
+                : { ...data, isNewlyApproved: existingCompany.kyc_status !== KYC_STATUS.APPROVED },
             statusCode: 200
         });
     } catch (error) {
@@ -579,4 +635,4 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
     }
 };
 
-module.exports = { createKycInfo, buildKycRecords, getKycRequirements, getKycInfo, updateDocumentStatus, updateReviewStatus, decyptKycInfo, prepareResponse };
+module.exports = { createKycInfo, sendKycSubmissionReceivedEmail, sendKycApprovedEmail, sendKycRejectedEmail, buildKycRecords, getKycRequirements, getKycInfo, updateDocumentStatus, updateReviewStatus, decyptKycInfo, prepareResponse };

@@ -29,6 +29,10 @@ const registerDealRoomStageHandlers = (io, socket) => {
             }
 
             io.to(dealRoomChannel(dealRoomId)).emit(SOCKET_EVENTS.STAGE_UPDATE_REQUESTED, result.data);
+
+            // Not awaited, and errors are only logged, so the socket flow never depends on the email.
+            dealRoomService.sendStageUpdateEmail({ dealRoomId, requestId: result.data.id, actedByUserId: socket.userId })
+                .catch((error) => errorLogger.error('Deal Room stage request email failed:', error));
         } catch (error) {
             errorLogger.error(error);
             emitError('Unable to request stage update');
@@ -53,6 +57,9 @@ const registerDealRoomStageHandlers = (io, socket) => {
             }
 
             io.to(dealRoomChannel(dealRoomId)).emit(SOCKET_EVENTS.STAGE_UPDATE_RESPONDED, result.data);
+
+            dealRoomService.sendStageUpdateEmail({ dealRoomId, requestId, actedByUserId: socket.userId })
+                .catch((error) => errorLogger.error('Deal Room update email failed:', error));
         } catch (error) {
             errorLogger.error(error);
             emitError('Unable to respond to stage update request');

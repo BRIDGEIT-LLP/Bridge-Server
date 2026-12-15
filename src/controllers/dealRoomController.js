@@ -61,6 +61,10 @@ const archiveDealRoom = async (req, res, next) => {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
         }
 
+        // Not awaited, and errors are only logged: a failed email must not break this request.
+        dealRoomService.sendClosedOrArchivedEmail({ dealRoomId, actedByUserId: userId, action: 'Archived' })
+            .catch((error) => errorLogger.error('Deal Room closed/archived email failed:', error));
+
         return HttpResponse.success(res, { data: result.data, message: result.message, statusCode: result.statusCode });
 
     } catch (error) {
@@ -107,6 +111,10 @@ const closeDealRoom = async (req, res, next) => {
         if (!result.success) {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
         }
+
+        // Not awaited, and errors are only logged: a failed email must not break this request.
+        dealRoomService.sendClosedOrArchivedEmail({ dealRoomId, actedByUserId: userId, action: 'Closed', reason })
+            .catch((error) => errorLogger.error('Deal Room closed/archived email failed:', error));
 
         return HttpResponse.success(res, { data: result.data, message: result.message, statusCode: result.statusCode });
 

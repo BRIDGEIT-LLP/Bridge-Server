@@ -48,6 +48,9 @@ jest.mock('../../services/subscriptionService', () => ({
 
 jest.mock('../../utils/encryption', () => ({ decrypt: jest.fn(), encrypt: jest.fn() }));
 
+// kycService sends emails through otp.service, which would otherwise open a real Redis connection.
+jest.mock('../../services/otp.service', () => ({ sendTemplatedEmail: jest.fn() }));
+
 jest.mock('../../configs/logger', () => ({
     errorLogger: { error: jest.fn() }
 }));

@@ -346,7 +346,13 @@ const REDIRECT_ROUTES = {
         PENDING_KYC_APPROVAL: '/registration/verification-status',
     },
     DASHBOARD: {
-        DASHBOARD: '/dashboard'
+        DASHBOARD: '/dashboard',
+        CONNECTIONS: '/dashboard/connections',
+        DEAL_ROOM: '/dashboard/deal-room',
+        EXPLORE: '/dashboard/explore'
+    },
+    AUTH: {
+        LOGIN: '/login'
     }
 };
 
