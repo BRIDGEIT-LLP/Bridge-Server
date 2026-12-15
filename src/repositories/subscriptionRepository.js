@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op } = require('sequelize');
-const { UserSubscription, SubscriptionPlan, User } = require('../models');
+const { UserSubscription, SubscriptionPlan, User, SubscriptionPaymentTransaction } = require('../models');
 
 /**
  * Creates a new user_subscription row inside a sequelize transaction.
@@ -283,6 +283,38 @@ const findTrialSubscription = async (userId, companyId) => {
 };
 
 /**
+ * The user's Discovery trial row, if they ever had one — regardless of its
+ * *current* status. Converting from trial to a paid plan flips this row's
+ * status to 'cancelled' (cancelActiveSubscriptions runs ahead of
+ * activateSubscription on checkout), the same status a real cancellation
+ * uses, so `status: 'trial'` alone stops finding it the moment a user
+ * converts. A trial row is identified structurally instead: createTrialOnApproval
+ * creates it directly, never through checkout, so unlike every real
+ * purchase/renewal attempt (even a failed or still-pending one), it never has
+ * a linked payment_transactions row.
+ */
+const findEverTrialSubscription = async (userId, companyId) => {
+    const candidates = await UserSubscription.findAll({
+        where: {
+            user_id: userId,
+            company_id: companyId,
+            status: { [Op.in]: ['trial', 'cancelled'] },
+            is_deleted: false
+        },
+        include: [
+            {
+                model: SubscriptionPaymentTransaction,
+                as: 'payment_transactions',
+                attributes: ['id'],
+                required: false
+            }
+        ],
+        order: [['created_at', 'ASC']]
+    });
+    return candidates.find((row) => row.payment_transactions.length === 0) ?? null;
+};
+
+/**
  * Every subscription in the system, newest first, with the plan + owning
  * user/company joined in — backs the admin subscription list (no
  * server-side filtering/pagination, per this codebase's existing admin-list
@@ -418,6 +450,7 @@ module.exports = {
     suspendSubscription,
     findSubscriptionsExpiringOn,
     findTrialSubscription,
+    findEverTrialSubscription,
     listAllSubscriptions,
     hasAnySubscription,
     findActiveOrGraceSubscription,
