@@ -12,7 +12,10 @@ const dealRoomOfferRepository = require('../repositories/dealRoomOfferRepository
 const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
 const dealRoomActivityRepository = require('../repositories/dealRoomActivityRepository');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { DEAL_ROOM_STATUS, DEAL_ROOM_MESSAGES, DEAL_ROOM_STAGES, DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES } = require('../utils/constant');
+const userRepository = require('../repositories/userRepository');
+const companyRepository = require('../repositories/companyRepository');
+const { sendTemplatedEmail } = require('./otp.service');
+const { DEAL_ROOM_STATUS, DEAL_ROOM_MESSAGES, DEAL_ROOM_STAGES, DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, REDIRECT_ROUTES } = require('../utils/constant');
 
 const getDealRooms = async (userId, roleId, { archived = false } = {}) => {
     try {
@@ -344,7 +347,70 @@ const respondStageUpdate = async ({ dealRoomId, requestId, decision, respondedBy
     }
 };
 
+/**
+ * "Deal Room updated" email about a stage request, sent to the party who did not act just now:
+ * a new request goes to the other party; an accept/reject goes back to whoever requested it.
+ * The request's own status decides the wording.
+ */
+const sendStageUpdateEmail = async ({ dealRoomId, requestId, actedByUserId }) => {
+    const [dealRoom, stageRequest] = await Promise.all([
+        dealRoomRepository.findById(dealRoomId),
+        dealRoomStageRequestRepository.findById(requestId)
+    ]);
+    const actedByRequester = dealRoom.requester_user_id === actedByUserId;
+    const [user, actor, actorCompany] = await Promise.all([
+        userRepository.getUserById(actedByRequester ? dealRoom.recipient_user_id : dealRoom.requester_user_id),
+        userRepository.getUserById(actedByUserId),
+        companyRepository.getCompanyById(actedByRequester ? dealRoom.requester_company_id : dealRoom.recipient_company_id)
+    ]);
+    const fullName = (u) => [u?.first_name, u?.last_name].filter(Boolean).join(' ');
+    const { current_stage: from, requested_stage: to, status } = stageRequest;
+
+    let updateType = 'Stage Update Request';
+    let updateDetails = `A request to move this Deal Room from ${from} to ${to} is waiting for your response.`;
+    let dealRoomStage = from;
+    if (status === DEAL_ROOM_STAGE_REQUEST_STATUS.ACCEPTED) {
+        updateType = 'Stage Update';
+        updateDetails = `Your request to move from ${from} to ${to} has been accepted.`;
+        dealRoomStage = to;
+    } else if (status === DEAL_ROOM_STAGE_REQUEST_STATUS.REJECTED) {
+        updateType = 'Stage Update Declined';
+        updateDetails = `Your request to move from ${from} to ${to} was declined. The Deal Room remains at ${from}.`;
+    }
+
+    await sendTemplatedEmail(user.company_email, 'DEAL_ROOM_UPDATED', {
+        userName: fullName(user) || 'User',
+        otherPartyName: [fullName(actor), actorCompany?.company_name && `(${actorCompany.company_name})`].filter(Boolean).join(' ') || 'a Bridge member',
+        updateType,
+        updateDetails,
+        dealRoomStage,
+        dealRoomUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.DASHBOARD.DEAL_ROOM}/${dealRoomId}`
+    });
+};
+
+/** "Deal Room closed / archived" email to the party who did not do it. action: 'Closed' or 'Archived'. */
+const sendClosedOrArchivedEmail = async ({ dealRoomId, actedByUserId, action, reason }) => {
+    const dealRoom = await dealRoomRepository.findById(dealRoomId);
+    const actedByRequester = dealRoom.requester_user_id === actedByUserId;
+    const [user, actor, actorCompany] = await Promise.all([
+        userRepository.getUserById(actedByRequester ? dealRoom.recipient_user_id : dealRoom.requester_user_id),
+        userRepository.getUserById(actedByUserId),
+        companyRepository.getCompanyById(actedByRequester ? dealRoom.requester_company_id : dealRoom.recipient_company_id)
+    ]);
+    const fullName = (u) => [u?.first_name, u?.last_name].filter(Boolean).join(' ');
+
+    await sendTemplatedEmail(user.company_email, 'DEAL_ROOM_CLOSED_OR_ARCHIVED', {
+        userName: fullName(user) || 'User',
+        otherPartyName: [fullName(actor), actorCompany?.company_name && `(${actorCompany.company_name})`].filter(Boolean).join(' ') || 'a Bridge member',
+        action,
+        reason: reason || 'Not specified',
+        dealRoomUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.DASHBOARD.DEAL_ROOM}/${dealRoomId}`
+    });
+};
+
 module.exports = {
+    sendStageUpdateEmail,
+    sendClosedOrArchivedEmail,
     getDealRooms,
     getActivity,
     createDealRoom,

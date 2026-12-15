@@ -21,6 +21,17 @@ const {
 const { maskPhone, maskEmail } = require('../utils/Helper');
 const { v4: uuidv4 } = require('uuid');
 const { sequelize } = require('../models');
+const { sendTemplatedEmail } = require('./otp.service');
+
+/** "Account suspended" email to the user an admin has just suspended. */
+const sendAccountSuspendedEmail = async ({ userId, reason }) => {
+    const user = await userRepository.getUserById(userId);
+    await sendTemplatedEmail(user.company_email, 'ACCOUNT_SUSPENDED', {
+        userName: [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User',
+        suspensionReason: reason || 'Not specified',
+        supportEmail: process.env.SUPPORT_EMAIL
+    });
+};
 
 const login = async (email, password) => {
     try {
@@ -475,7 +486,11 @@ const updateUserSuspension = async (userId, companyId, adminId, role, is_suspend
 
         return ServiceResponse.success({
             message: USER_SUSPENSION_MESSAGES.UPDATE_SUCCESS,
-            data: history,
+            data: {
+                ...(typeof history?.toJSON === 'function' ? history.toJSON() : history),
+                // false when an already suspended user is suspended again (double click, retry)
+                isNewlySuspended: is_suspended && !latestHistory?.is_suspended
+            },
             statusCode: 200
         });
     } catch (error) {
@@ -523,7 +538,7 @@ const updateRoleSwitchStatus = async ({ companyUserRoleId, action, rejectionReas
 
 module.exports = {
     login, findByEmail, getAdminProfile, updateAdminProfile, getUserLimitConfig,
-    updateUserLimitConfig, getUserDetail, updateUserSuspension, updateRoleSwitchStatus, getMatchingEngineStats
+    updateUserLimitConfig, getUserDetail, updateUserSuspension, sendAccountSuspendedEmail, updateRoleSwitchStatus, getMatchingEngineStats
 };
 
 

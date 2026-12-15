@@ -311,6 +311,12 @@ const saveKycInfo = async (req, res) => {
             if (!result.success) {
                 return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
             }
+            if (result.data.submittedForReview) {
+                // Not awaited, and errors are only logged: the documents are already saved, so a failed or
+                // slow email must not break or delay this request.
+                kycService.sendKycSubmissionReceivedEmail({ companyId, userId })
+                    .catch((error) => errorLogger.error('KYC submission email failed:', error));
+            }
         }
         await companyRepository.updateKycDraftFields(companyId, { kyc_address: registered_address, kyc_consent });
         // a draft remembers the step; a real submission clears the draft marker

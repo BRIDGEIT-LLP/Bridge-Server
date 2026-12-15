@@ -83,6 +83,26 @@ describe('otp.service purpose-scoped keys', () => {
         }));
     });
 
+    test('replaces any number of placeholders passed from code, escaping values in the html body', async () => {
+        generateOTP.mockReturnValueOnce('1111');
+        findActiveByKey.mockResolvedValueOnce({
+            subject: 'Hi {{name}}',
+            html_body: '<p>Dear {{name}}, OTP {{otp}}, valid {{validity}}</p>',
+            text_body: 'Dear {{ name }}, OTP {{otp}}/{{OTP}} ({{missing}})'
+        });
+
+        await otpService.sendOTP(CHANNEL_TYPE.EMAIL, EMAIL, OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP', {
+            name: 'A & B',
+            validity: '5 minutes'
+        });
+
+        expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({
+            subject: 'Hi A & B',
+            html: '<p>Dear A &amp; B, OTP 1111, valid 5 minutes</p>',
+            text: 'Dear A & B, OTP 1111/1111 ({{missing}})'
+        }));
+    });
+
     test('login MFA send succeeds within the registration cooldown window', async () => {
         generateOTP.mockReturnValueOnce('1111').mockReturnValueOnce('2222');
 

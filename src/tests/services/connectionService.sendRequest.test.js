@@ -2,6 +2,9 @@
 
 const mockTransaction = { commit: jest.fn(), rollback: jest.fn() };
 
+// connectionService sends emails through otp.service, which would otherwise open a real Redis connection.
+jest.mock('../../services/otp.service', () => ({ sendTemplatedEmail: jest.fn() }));
+
 jest.mock('../../models', () => ({
     sequelize: {
         query: jest.fn(),

@@ -68,6 +68,26 @@ const respondIfEmailBlocked = async (res, email, { detailed = false } = {}) => {
     return true;
 };
 
+const DEFAULT_USER_NAME = 'User';
+
+/** "First Last" for the {{userName}} placeholder in email templates. */
+const formatUserName = (firstName, lastName) =>
+    [firstName, lastName].filter(Boolean).join(' ').trim() || DEFAULT_USER_NAME;
+
+/**
+ * Look up the user's name by email for the {{userName}} placeholder. Never throws: a failed
+ * lookup only affects the greeting, so it must not fail the OTP request.
+ */
+const getUserNameByEmail = async (email) => {
+    try {
+        const user = await userRepository.findByEmail(email);
+        return formatUserName(user?.first_name, user?.last_name);
+    } catch (error) {
+        errorLogger.error(error);
+        return DEFAULT_USER_NAME;
+    }
+};
+
 function setAuthCookies(res, accessToken, refreshToken) {
     res.cookie('access_token', accessToken, ACCESS_COOKIE_OPTS);
     res.cookie('refresh_token', refreshToken, REFRESH_COOKIE_OPTS);
@@ -123,7 +143,10 @@ const companyRegistration = async (req, res, next) => {
         }
 
         // TODO: handle service response
-        const emailOtpRes = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP);
+        const emailOtpRes = await otpService.sendOTP(
+            CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP,
+            { userName: formatUserName(first_name, last_name) }
+        );
         if (!emailOtpRes.success) {
             return HttpResponse.error(res, {
                 message: emailOtpRes.message || OTP_MESSAGES.OTP_SEND_FAILED,
@@ -320,7 +343,10 @@ const resendOtp = async (req, res, next) => {
 
         let result;
         if (channel === 'EMAIL') {
-            result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP);
+            result = await otpService.sendOTP(
+                CHANNEL_TYPE.EMAIL, email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP,
+                { userName: await getUserNameByEmail(email) }
+            );
         } else {
             result = await otpService.sendOTP(CHANNEL_TYPE.PHONE, phoneNumber, OTP_PURPOSE.REGISTRATION);
         }
@@ -394,7 +420,10 @@ const updateContact = async (req, res, next) => {
         res.cookie(COOKIE_NAMES.MFA_TOKEN, mfaTokenRes.data.accessToken, cookieOptions(env.JWT.MFA_EXPIRY));
 
         const otpRes = channel === CHANNEL_TYPE.EMAIL
-            ? await otpService.sendOTP(CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP)
+            ? await otpService.sendOTP(
+                CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP,
+                { userName: await getUserNameByEmail(company.company_email) }
+            )
             : await otpService.sendOTP(CHANNEL_TYPE.PHONE, company.mobile_number, OTP_PURPOSE.REGISTRATION);
         if (!otpRes.success) {
             return HttpResponse.error(res, { message: otpRes.message, statusCode: otpRes.statusCode || 400 });
@@ -688,7 +717,10 @@ const sendPendingRegistrationOtps = async (company) => {
     let phoneOtpMessage;
 
     if (!isEmailVerified && company.company_email) {
-        const result = await otpService.sendOTP(CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP);
+        const result = await otpService.sendOTP(
+            CHANNEL_TYPE.EMAIL, company.company_email, OTP_PURPOSE.REGISTRATION, EMAIL_TEMPLATE_KEYS.REGISTRATION_EMAIL_OTP,
+            { userName: await getUserNameByEmail(company.company_email) }
+        );
         if (result.success) {
             emailOtpMessage = result.message;
         } else {
