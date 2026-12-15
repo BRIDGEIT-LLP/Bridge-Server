@@ -1341,8 +1341,15 @@ const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason 
  * Bug B), so without this step it stayed 'pending' forever even after this
  * job cancelled its transaction. The `status: 'pending'` guard on the
  * subscription update means this is a no-op if that row already resolved
- * some other way (e.g. a later renewal attempt reused it, or a late
- * webhook activated it first).
+ * some other way (e.g. a late webhook activated it first).
+ *
+ * Both writes run in one DB transaction per row: if the subscription update
+ * failed after the transaction update had already committed on its own,
+ * the payment would no longer be 'pending' and findStalePendingTransactions
+ * would never pick that row up again — leaving the subscription orphaned
+ * at 'pending' forever, the exact bug this job exists to fix. Committing
+ * both together means a failure rolls both back, so the row stays 'pending'
+ * and gets retried on the next hourly run instead.
  */
 const expireStalePendingTransactions = async () => {
     const cutoff = new Date(Date.now() - SUBSCRIPTION_CONFIG.STALE_PENDING_TIMEOUT_MINUTES * 60 * 1000);
@@ -1352,17 +1359,28 @@ const expireStalePendingTransactions = async () => {
     for (const paymentTransaction of stale) {
         // Per-row try/catch — one bad row must never abort the rest of the batch.
         try {
-            // eslint-disable-next-line no-await-in-loop -- sequential by design, mirrors subscriptionJobs.js's own per-row loops
-            const updatedCount = await subscriptionPaymentTransactionRepository.markCancelled(paymentTransaction.id, {
-                reason: 'Timed out — no confirmation received',
-                updatedById: paymentTransaction.user_id
-            });
-            if (updatedCount) {
-                expiredCount += 1;
-                await subscriptionRepository.markPendingSubscriptionCancelled(
-                    paymentTransaction.user_subscription_id,
-                    paymentTransaction.user_id
+            const rowTransaction = await sequelize.transaction();
+            try {
+                const updatedCount = await subscriptionPaymentTransactionRepository.markCancelled(
+                    paymentTransaction.id,
+                    {
+                        reason: 'Timed out — no confirmation received',
+                        updatedById: paymentTransaction.user_id
+                    },
+                    { transaction: rowTransaction }
                 );
+                if (updatedCount) {
+                    await subscriptionRepository.markPendingSubscriptionCancelled(
+                        paymentTransaction.user_subscription_id,
+                        paymentTransaction.user_id,
+                        { transaction: rowTransaction }
+                    );
+                }
+                await rowTransaction.commit();
+                if (updatedCount) expiredCount += 1;
+            } catch (rowError) {
+                await rowTransaction.rollback();
+                throw rowError;
             }
         } catch (rowError) {
             errorLogger.error(rowError);
