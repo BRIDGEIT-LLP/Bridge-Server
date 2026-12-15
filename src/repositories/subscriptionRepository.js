@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op } = require('sequelize');
-const { UserSubscription, SubscriptionPlan, User } = require('../models');
+const { UserSubscription, SubscriptionPlan, User, SubscriptionPaymentTransaction, SubscriptionAdminAction } = require('../models');
 
 /**
  * Creates a new user_subscription row inside a sequelize transaction.
@@ -283,6 +283,61 @@ const findTrialSubscription = async (userId, companyId) => {
 };
 
 /**
+ * The user's Discovery trial row, if they ever had one — regardless of its
+ * *current* status. Converting from trial to a paid plan flips this row's
+ * status to 'cancelled' (cancelActiveSubscriptions runs ahead of
+ * activateSubscription on checkout), the same status a real cancellation
+ * uses, so `status: 'trial'` alone stops finding it the moment a user
+ * converts. A trial row is identified structurally instead: createTrialOnApproval
+ * creates it directly, never through checkout, so unlike every real
+ * purchase/renewal attempt (even a failed or still-pending one), it never has
+ * a linked payment_transactions row.
+ *
+ * "No payment transaction" alone isn't quite enough, though: an admin's
+ * "Activate" action (adminSubscriptionService.activateSubscription ->
+ * subscriptionService.selectPlan) also creates a subscription row directly,
+ * with status 'active' and no transaction — if that row is later cancelled
+ * (e.g. the user independently buys a real plan afterward), it would also
+ * match "status cancelled + zero transactions" and get wrongly shown as a
+ * "Discovery Trial". That admin action is logged as a SubscriptionAdminAction
+ * row with action 'MANUAL_ACTIVATE', so those rows are excluded explicitly.
+ * (The 'EXTEND_TRIAL' admin action is NOT excluded — that one genuinely
+ * extends a real trial, so it should still count as one.)
+ */
+const findEverTrialSubscription = async (userId, companyId) => {
+    const candidates = await UserSubscription.findAll({
+        where: {
+            user_id: userId,
+            company_id: companyId,
+            status: { [Op.in]: ['trial', 'cancelled'] },
+            is_deleted: false
+        },
+        include: [
+            {
+                model: SubscriptionPaymentTransaction,
+                as: 'payment_transactions',
+                attributes: ['id'],
+                required: false
+            }
+        ],
+        order: [['created_at', 'ASC']]
+    });
+    const withoutPayment = candidates.filter((row) => row.payment_transactions.length === 0);
+    if (withoutPayment.length === 0) return null;
+
+    const manualActivations = await SubscriptionAdminAction.findAll({
+        where: {
+            user_subscription_id: { [Op.in]: withoutPayment.map((row) => row.id) },
+            action: 'MANUAL_ACTIVATE'
+        },
+        attributes: ['user_subscription_id']
+    });
+    const manuallyActivatedIds = new Set(manualActivations.map((a) => a.user_subscription_id));
+
+    return withoutPayment.find((row) => !manuallyActivatedIds.has(row.id)) ?? null;
+};
+
+/**
  * Every subscription in the system, newest first, with the plan + owning
  * user/company joined in — backs the admin subscription list (no
  * server-side filtering/pagination, per this codebase's existing admin-list
@@ -418,6 +473,7 @@ module.exports = {
     suspendSubscription,
     findSubscriptionsExpiringOn,
     findTrialSubscription,
+    findEverTrialSubscription,
     listAllSubscriptions,
     hasAnySubscription,
     findActiveOrGraceSubscription,
