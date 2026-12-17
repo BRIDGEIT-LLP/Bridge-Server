@@ -98,6 +98,12 @@ module.exports = (sequelize) => {
             allowNull: true
         },
 
+        // The company's LinkedIn page; linkedin_profile_url is the person's own profile.
+        company_linkedin_url: {
+            type: DataTypes.STRING,
+            allowNull: true
+        },
+
         // Registered office / residential address as per government ID (investor + b2b).
         address: {
             type: DataTypes.STRING(500),
@@ -149,7 +155,7 @@ module.exports = (sequelize) => {
         team_size_max: { type: DataTypes.INTEGER, allowNull: true },
         incorporation_certificate: { type: DataTypes.STRING, allowNull: true },
         pitch_deck_certificate: { type: DataTypes.STRING, allowNull: true },
-        business_description: { type: DataTypes.STRING, allowNull: true },
+        business_description: { type: DataTypes.TEXT, allowNull: true },
         startup_intent: { type: DataTypes.STRING, allowNull: true },
         // Repeatable [{ name, url }] rows from the "Founders & LinkedIn" widget.
         founders: { type: DataTypes.JSONB, allowNull: true },
