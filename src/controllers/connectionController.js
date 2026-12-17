@@ -6,6 +6,7 @@ const subscriptionService = require('../services/subscriptionService');
 const matchingEventRepository = require('../repositories/matchingEventRepository');
 const HttpResponse = require('../utils/HttpResponse');
 const { MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
+const { CONNECTION_STATUS } = require('../utils/constant');
 
 const sendConnectionRequest = async (req, res, next) => {
     try {
@@ -73,6 +74,10 @@ const sendConnectionRequest = async (req, res, next) => {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
         }
 
+        // Not awaited, and errors are only logged: a failed or slow email must not break a sent request.
+        connectionService.sendConnectionRequestEmail(result.data)
+            .catch((error) => errorLogger.error('Connection request email failed:', error));
+
         // 6. Log the matching event. Not awaited — a logging failure must not fail a sent request.
         matchingEventRepository.logMatchingEvent({
             userId,
@@ -102,6 +107,17 @@ const changeConnectionStatus = async (req, res, next) => {
 
         if (!result.success) {
             return HttpResponse.error(res, { message: result.message, statusCode: result.statusCode });
+        }
+
+        // A Deal Room id is only returned on acceptance. Not awaited, and errors are only logged.
+        if (result.data.deal_room_id) {
+            connectionService.sendConnectionAcceptedEmail({ connectionId, dealRoomId: result.data.deal_room_id })
+                .catch((error) => errorLogger.error('Connection accepted email failed:', error));
+        }
+
+        if (status === CONNECTION_STATUS.DECLINED) {
+            connectionService.sendConnectionDeclinedEmail({ connectionId })
+                .catch((error) => errorLogger.error('Connection declined email failed:', error));
         }
 
         return HttpResponse.success(res, { data: result.data, message: result.message, statusCode: result.statusCode });

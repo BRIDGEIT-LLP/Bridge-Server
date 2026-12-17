@@ -29,6 +29,12 @@ jest.mock('../../configs/logger', () => ({
     errorLogger: { error: jest.fn() }
 }));
 
+jest.mock('../../repositories/userRepository', () => ({
+    findByEmail: jest.fn().mockResolvedValue({ first_name: 'Ada', last_name: 'Lovelace' })
+}));
+
+jest.mock('../../utils/encryption', () => ({ decrypt: jest.fn(), encrypt: jest.fn() }));
+
 jest.mock('../../configs/redis', () => ({
     get: jest.fn(),
     set: jest.fn(),
@@ -102,7 +108,8 @@ describe('authController.verifyMfaOtp — pending channel OTPs', () => {
         expect(otpService.sendOTP).toHaveBeenCalledWith(
             CHANNEL_TYPE.EMAIL,
             'founder@example.com',
-            OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP'
+            OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP',
+            { userName: 'Ada Lovelace' }
         );
         expect(otpService.sendOTP).toHaveBeenCalledWith(
             CHANNEL_TYPE.PHONE,
@@ -156,7 +163,8 @@ describe('authController.verifyMfaOtp — pending channel OTPs', () => {
         expect(otpService.sendOTP).toHaveBeenCalledWith(
             CHANNEL_TYPE.EMAIL,
             'founder@example.com',
-            OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP'
+            OTP_PURPOSE.REGISTRATION, 'REGISTRATION_EMAIL_OTP',
+            { userName: 'Ada Lovelace' }
         );
 
         const body = res.json.mock.calls[0][0];

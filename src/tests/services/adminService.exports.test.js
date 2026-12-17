@@ -3,6 +3,9 @@
 // adminService pulls in repositories that touch the DB/redis at require time
 // via ../models and ../configs/redis — keep this test DB-free, same as
 // src/tests/routes/adminRoutes.test.js.
+// adminService sends emails through otp.service, which would otherwise open a real Redis connection.
+jest.mock('../../services/otp.service', () => ({ sendTemplatedEmail: jest.fn() }));
+
 jest.mock('../../models', () => ({
     sequelize: {
         query: jest.fn(),
