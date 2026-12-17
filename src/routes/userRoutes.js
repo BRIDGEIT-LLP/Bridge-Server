@@ -32,6 +32,9 @@ router.put('/business-check', authMiddleware, authorize(PERMISSIONS.FILE.SAVE_KY
 // GET /api/v1/users/business-check — returns what PUT /business-check stored (PAN decrypted), for prefilling the step
 router.get('/business-check', authMiddleware, authorize(PERMISSIONS.FILE.SAVE_KYC_INFO), businessCheckController.getBusinessCheck);
 
+// GET /api/v1/users/industry-verticals — segment names for the B2B industry vertical dropdown
+router.get('/industry-verticals', authMiddleware, authorize(PERMISSIONS.USER.VIEW_PROFILE), userController.getIndustryVerticals);
+
 // GET /api/v1/users/search?q=<query> — search user profiles by email, first name, last name
 router.get('/search', authMiddleware, authorize(PERMISSIONS.USER.SEARCH), userController.searchUsers);
 
