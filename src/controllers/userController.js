@@ -1,5 +1,6 @@
 'use strict';
 const { errorLogger } = require('../configs/logger');
+const industryVerticalRepository = require('../repositories/industryVerticalRepository');
 const fieldMetadataService = require('../services/fieldMetadataService');
 const userService = require('../services/userService');
 const { USER_MESSAGES, DRAFT_STEPS, DRAFT_MESSAGES } = require('../utils/constant');
@@ -210,4 +211,13 @@ const getUserRoleDetails = async (req, res, next) => {
     }
 };
 
-module.exports = { createUserProfile, getUserProfile, updateUserProfile, searchUsers, getUserRoleDetails };
+const getIndustryVerticals = async (req, res, next) => {
+    try {
+        const data = await industryVerticalRepository.getSegmentNames();
+        return HttpResponse.success(res, { message: 'Industry verticals fetched.', data, statusCode: 200 });
+    } catch (error) {
+        return next(error);
+    }
+};
+
+module.exports = { getIndustryVerticals, createUserProfile, getUserProfile, updateUserProfile, searchUsers, getUserRoleDetails };
