@@ -89,6 +89,27 @@ const getCandidateProfiles = async (excludeUserId) => {
 };
 
 /**
+ * Profiles the user has skipped and not since un-skipped. The latest skipped/unskipped
+ * event per (profile, role) decides. Returns a Set of "profileId:roleId" keys.
+ */
+const getSkippedKeys = async (userId) => {
+    const rows = await sequelize.query(
+        `SELECT match_profile_id, match_role_id FROM (
+            SELECT DISTINCT ON (match_profile_id, match_role_id)
+                match_profile_id, match_role_id, action
+            FROM matching_events
+            WHERE user_id = :userId
+              AND is_deleted IS NOT TRUE
+              AND action IN ('skipped', 'unskipped')
+            ORDER BY match_profile_id, match_role_id, created_at DESC
+        ) latest
+        WHERE action = 'skipped'`,
+        { replacements: { userId }, type: QueryTypes.SELECT }
+    );
+    return new Set(rows.map((r) => `${r.match_profile_id}:${r.match_role_id}`));
+};
+
+/**
  * Reads the scoring values as { config_group: { config_key: number } }.
  * Anything the table does not provide comes from DEFAULT_SCORING_CONFIG.
  */
@@ -113,5 +134,6 @@ const getScoringConfig = async () => {
 module.exports = {
     getProfileWithRole,
     getCandidateProfiles,
+    getSkippedKeys,
     getScoringConfig
 };

@@ -6,6 +6,7 @@ const { DataTypes } = require('sequelize');
 const MATCHING_EVENT_ACTIONS = {
     SHOWN:            'shown',
     SKIPPED:          'skipped',
+    UNSKIPPED:        'unskipped',
     IRRELEVANT_FLAG:  'irrelevant_flag',
     INTERESTED_FLAG: 'interested_flag',
     CONNECTION_SENT:  'connection_sent',
