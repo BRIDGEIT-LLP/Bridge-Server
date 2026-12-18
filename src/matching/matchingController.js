@@ -15,7 +15,9 @@ const getMatches = async (req, res) => {
         const userId = req.userId;
         const userRole = req.role;
 
-        const result = await matchingService.getMatches(userId, userRole);
+        const scope = req.query.scope === 'strict' ? 'strict' : 'flexible';
+
+        const result = await matchingService.getMatches(userId, userRole, scope);
 
         if (!result.success) {
             return HttpResponse.error(res, {

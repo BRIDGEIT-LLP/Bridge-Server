@@ -18,7 +18,7 @@ const { isValidUUID } = require('../utils/Helper');
  * @param {number|string} profileId - The user ID to find matches for
  * @returns {ServiceResponse}
  */
-const getMatches = async (profileId, userRole) => {
+const getMatches = async (profileId, userRole, scope = 'flexible') => {
     try {
         const userId = profileId;
         if (!userId || !isValidUUID(userId)) {
@@ -69,22 +69,37 @@ const getMatches = async (profileId, userRole) => {
         const allCandidates = await matchingRepository.getCandidateProfiles(userId);
 
         // Step 6: Apply eligibility filter
-        const eligibleCandidates = eligibilityService.filterEligibleCandidates(
+        let eligibleCandidates = eligibilityService.filterEligibleCandidates(
             sourceRole,
             allCandidates
         );
 
+        // Strict scope: only candidates from the viewer's own state. Flexible (default): all states.
+        if (scope === 'strict') {
+            const ownState = (sourceProfile.state || '').trim().toLowerCase();
+            eligibleCandidates = eligibleCandidates.filter(
+                (c) => ownState && (c.state || '').trim().toLowerCase() === ownState
+            );
+        }
+
+        // Split out profiles the user skipped (and hasn't un-skipped): they leave the suggestions
+        // and come back separately as `skippedMatches`.
+        const skippedKeys = await matchingRepository.getSkippedKeys(userId);
+        const keyOf = (c) => `${c.id}:${c.role_id}`;
+        const activeCandidates = eligibleCandidates.filter((c) => !skippedKeys.has(keyOf(c)));
+        const skippedCandidates = eligibleCandidates.filter((c) => skippedKeys.has(keyOf(c)));
+
         if (eligibleCandidates.length === 0) {
             return ServiceResponse.success({
                 message: MATCHING_MESSAGES.NO_MATCHES_FOUND,
-                data: { profileId: userId, matches: [], requestsSentInWindow, requestLimit, requestsRemaining, hasActiveSubscription },
+                data: { profileId: userId, matches: [], skippedMatches: [], requestsSentInWindow, requestLimit, requestsRemaining, hasActiveSubscription },
                 statusCode: 200
             });
         }
 
         // Step 7: Score each eligible candidate, using the values in the matching_config table
         const scoringConfig = await matchingRepository.getScoringConfig();
-        const scored = eligibleCandidates.map(candidate => {
+        const scoreCandidate = candidate => {
             const candidateRole = candidate.role_code;
 
             // Calculate weighted score and breakdown
@@ -174,7 +189,12 @@ const getMatches = async (profileId, userRole) => {
             }
 
             return matchResponse;
-        });
+        };
+
+        const scored = activeCandidates.map(scoreCandidate);
+        const skippedMatches = skippedCandidates
+            .map(scoreCandidate)
+            .sort((a, b) => b.compatibility - a.compatibility);
 
         // Step 8: Rank by compatibility score (descending)
         scored.sort((a, b) => b.compatibility - a.compatibility);
@@ -183,7 +203,7 @@ const getMatches = async (profileId, userRole) => {
 
         return ServiceResponse.success({
             message: MATCHING_MESSAGES.MATCH_SUCCESS,
-            data: { profileId: userId, matches: limitedMatches, requestsSentInWindow, requestLimit, requestsRemaining, hasActiveSubscription },
+            data: { profileId: userId, matches: limitedMatches, skippedMatches, requestsSentInWindow, requestLimit, requestsRemaining, hasActiveSubscription },
             statusCode: 200
         });
 
