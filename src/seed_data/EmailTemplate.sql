@@ -240,5 +240,26 @@ During the suspension period, access to the platform may be restricted. If you b
 
 Best regards,
 Team Bridge',
- 'Placeholders: {{userName}}, {{suspensionReason}}, {{supportEmail}}. Sent when an admin suspends a user account.', false, now())
+ 'Placeholders: {{userName}}, {{suspensionReason}}, {{supportEmail}}. Sent when an admin suspends a user account.', false, now()),
+('DEAL_ROOM_DOCUMENT_UPLOADED',
+ 'New Document Shared in Your Bridge Deal Room',
+ '<p>Dear {{userName}},</p>
+<p>{{uploaderName}} has uploaded a new document to your Bridge Deal Room.</p>
+<p>Document Name: {{documentName}}</p>
+<p>Please log in to view or download the document, subject to the access permissions set for it.</p>
+<p><a href="{{dealRoomUrl}}">Open Deal Room</a></p>
+<p>Best regards,<br>Team Bridge</p>',
+ 'Dear {{userName}},
+
+{{uploaderName}} has uploaded a new document to your Bridge Deal Room.
+
+Document Name: {{documentName}}
+
+Please log in to view or download the document, subject to the access permissions set for it.
+
+Open Deal Room: {{dealRoomUrl}}
+
+Best regards,
+Team Bridge',
+ 'Placeholders: {{userName}}, {{uploaderName}}, {{documentName}}, {{dealRoomUrl}}. Sent to the other party when a document is uploaded to the Deal Room vault.', false, now())
 ON CONFLICT (template_key) WHERE is_deleted = false DO NOTHING;

@@ -244,6 +244,7 @@ const S3_FILE_TYPE = {
     PROFILE: 'profile',
     KYC: 'kyc',
     CHAT: 'chat',
+    VAULT: 'vault',
     INTRO_VIDEO: 'intro-video'
 };
 
@@ -822,7 +823,21 @@ const CHAT_MESSAGES = {
     EXPORT_FAILED: 'Error encountered while exporting deal room data'
 };
 
+const DEAL_ROOM_DOCUMENT_MESSAGES = {
+    UPLOAD_SUCCESS: 'Document uploaded to the vault',
+    UPLOAD_FAILED: 'Error encountered while uploading the document',
+    FETCH_SUCCESS: 'Vault documents fetched successfully',
+    FETCH_FAILED: 'Error encountered while fetching vault documents',
+    FILE_REQUIRED: 'Document file is required',
+    UNSUPPORTED_FILE: 'Unsupported file type or the file is too large',
+    VAULT_NOT_OPEN: 'The document vault opens at Due Diligence',
+    NOT_FOUND: 'Document not found',
+    DOWNLOAD_NOT_ALLOWED: 'The uploader has shared this document as view only',
+    DOWNLOAD_FAILED: 'Error encountered while downloading the document'
+};
+
 const SOCKET_EVENTS = {
+    DOCUMENT_UPLOADED: 'document_uploaded',
     JOIN_DEAL_ROOM: 'join_deal_room',
     LEAVE_DEAL_ROOM: 'leave_deal_room',
     SEND_MESSAGE: 'send_message',
@@ -1089,7 +1104,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     ROLES, MATCHING_MESSAGES, TOKEN_TYPES, CONNECTION_STATUS, CONNECTION_MESSAGES,
     CONNECTION_BLOCKING_STATUSES, CONNECTION_REOPENABLE_STATUSES,
     CONNECTION_VALID_TRANSITIONS, SUBSCRIPTION_MESSAGES, CONNECTION_REQUEST_LIMITS, TRIAL_DAYS_LIMITS, TRIAL_CONFIG_LOOKUP_KEYS,
-    DEAL_ROOM_STATUS, DEAL_ROOM_MESSAGES, CHAT_MESSAGE_TYPE, CHAT_MESSAGES, SOCKET_EVENTS,
+    DEAL_ROOM_STATUS, DEAL_ROOM_MESSAGES, CHAT_MESSAGE_TYPE, CHAT_MESSAGES, DEAL_ROOM_DOCUMENT_MESSAGES, SOCKET_EVENTS,
     SESSION_MESSAGES, MEETING_MESSAGES, USER_LIMIT_CONFIG_MESSAGES, USER_LIMIT_DEFAULTS, DEAL_ROOM_STAGES,
 
     DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, USER_ROLES_CODE, ADMIN_ROLES_CODE,

@@ -11,6 +11,7 @@ const { MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
 // server when the request is actually created, so it is not accepted here.
 const VALID_ACTIONS = [
     MATCHING_EVENT_ACTIONS.SKIPPED,
+    MATCHING_EVENT_ACTIONS.UNSKIPPED,
     MATCHING_EVENT_ACTIONS.IRRELEVANT_FLAG,
     MATCHING_EVENT_ACTIONS.INTERESTED_FLAG,
     MATCHING_EVENT_ACTIONS.PROFILE_VIEWED,
