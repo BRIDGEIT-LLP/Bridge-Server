@@ -1,8 +1,9 @@
 'use strict';
-const axios = require('axios');
 const jwt = require('jsonwebtoken');
 const redis = require('../configs/redis.js');
 const { sandboxGstClient } = require('../configs/sandbox.js');
+const { surepassProductionClient } = require('../configs/surepass.js');
+const { isValueAllowedForSurepass } = require('../utils/surepassAllowlist.js');
 const ServiceResponse = require('../utils/ServiceResponse.js');
 const { errorLogger } = require('../configs/logger.js');
 const { GST_MESSAGES, REDIS_BASE_KEYS } = require('../utils/constant.js');
@@ -138,55 +139,73 @@ const verifyGst = async (gstin, { allowRetry = true } = {}) => {
 };
 
 /**
- * Verifies a GSTIN via Surepass (POST /api/v1/corporate/gstin, Bearer token auth).
- * Never throws — always resolves to a ServiceResponse. TEMPORARY: any failure
- * (HTTP error, timeout, success:false) falls back to the hardcoded success
- * response with `realOutcome` 'unknown'/'rejected'. Remove before production.
+ * Verifies a GSTIN via SurePass (POST /corporate/gstin, relative to
+ * SUREPASS_API_BASE_URL which already ends in /api/v1 — do not repeat that
+ * prefix here, confirmed by testing). Response fields confirmed live against
+ * this account's token (2026-12-21): business_name, legal_name, gstin_status,
+ * pan_number, nature_bus_activities, state_jurisdiction, date_of_registration.
+ *
+ * Never throws — always resolves a ServiceResponse. Any failure (HTTP error,
+ * timeout, success:false) falls back to the same fixed reference response
+ * verifyGst uses, with the honest `realOutcome` so the Verification queue
+ * knows this wasn't a genuine pass — same reasoning as verifyGst above.
  */
-const verifyGstSurepass = async (gstin) => {
-    const gstApiEndpoint = '/api/v1/corporate/gstin';
-    const surepassBaseUrl = process.env.SUREPASS_BASE_URL;
-    const surepassApiBearerToken = process.env.SUREPASS_API_TOKEN;
+const GST_VERIFICATION_ENDPOINT = '/corporate/gstin';
 
+const verifyGstSurepass = async (gstin) => {
     try {
-        const response = await axios.post(
-            `${surepassBaseUrl}${gstApiEndpoint}`,
-            { id_number: gstin },
-            {
-                headers: {
-                    Authorization: `Bearer ${surepassApiBearerToken}`,
-                    'Content-Type': 'application/json'
-                },
-                timeout: 15000
-            }
-        );
+        const response = await surepassProductionClient.post(GST_VERIFICATION_ENDPOINT, { id_number: gstin });
 
         const body = response.data;
         if (!body?.success) {
-            // DEV/TEST ONLY: still return success so development isn't blocked.
-            errorLogger.error(`Surepass rejected GSTIN ${gstin}, falling back to hardcoded response: ${body?.message}`);
+            errorLogger.error(`SurePass rejected GSTIN ${gstin}, falling back to hardcoded response: ${body?.message}`);
             return buildHardcodedGstResult('rejected');
         }
 
+        const details = body.data || {};
         return ServiceResponse.success({
             message: GST_MESSAGES.VERIFY_SUCCESS,
             data: {
                 verified: true,
+                realOutcome: 'passed',
                 gstin,
-                // Full raw `data` object from Surepass; map specific fields once the response shape is confirmed.
-                verificationDetails: body.data
+                legalName: details.legal_name || details.business_name || null,
+                tradeName: details.business_name || null,
+                status: details.gstin_status || null,
+                pan: details.pan_number || null,
+                businessNature: Array.isArray(details.nature_bus_activities) ? details.nature_bus_activities.join(', ') : null,
+                stateName: details.state_jurisdiction || null,
+                registrationDate: details.date_of_registration || null,
+                // Full raw `data` object from SurePass.
+                verificationDetails: details
             }
         });
     } catch (error) {
-        // TODO: remove hardcoded response
         const httpStatus = error.response?.status;
-        // DEV/TEST ONLY: still return success so development isn't blocked.
-        errorLogger.error(`Surepass GST verification failed for ${gstin} (status ${httpStatus}), falling back to hardcoded response: ${error.message}`);
+        errorLogger.error(`SurePass GST verification failed for ${gstin} (status ${httpStatus}), falling back to hardcoded response: ${error.message}`);
         return buildHardcodedGstResult('unknown');
     }
 };
 
+/**
+ * Entry point used by businessCheckService.saveBusinessCheck — gates the real
+ * SurePass call behind the dev-phase ALLOWED_GST_NO allowlist. Returns null
+ * (no-op) for a GSTIN not on the list, so the caller falls back to the
+ * existing sandbox.co.in-based verifyGst, completely unchanged.
+ *
+ * TEMP (dev phase only): once every GSTIN is to go through SurePass, delete
+ * the isValueAllowedForSurepass check below and call verifyGstSurepass
+ * directly — same plan as Aadhaar and PAN.
+ */
+const maybeVerifyGstSurepass = async (gstin) => {
+    if (!isValueAllowedForSurepass('ALLOWED_GST_NO', gstin)) {
+        return null;
+    }
+    return verifyGstSurepass(gstin);
+};
+
 module.exports = {
     verifyGst,
-    verifyGstSurepass
+    verifyGstSurepass,
+    maybeVerifyGstSurepass
 };

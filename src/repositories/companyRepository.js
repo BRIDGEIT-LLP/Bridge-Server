@@ -264,7 +264,8 @@ const updateCompanyContact = async (companyId, data, { transaction } = {}) => {
  */
 const COMPANY_IDENTIFIER_COLUMNS = [
     'gst_number', 'cin_number', 'is_gst_verified', 'is_cin_verified',
-    'gst_verification_status', 'gst_registered_name', 'mca_verification_status', 'mca_registered_name'
+    'gst_verification_status', 'gst_registered_name', 'mca_verification_status', 'mca_registered_name',
+    'name_match_status', 'name_match_note'
 ];
 
 const updateCompanyIdentifiers = async (companyId, data, { transaction } = {}) => {
