@@ -774,6 +774,7 @@ const DEAL_ROOM_OFFER_MESSAGES = {
     DEAL_ROOM_NOT_FOUND: 'Deal room not found',
     DEAL_ROOM_CLOSED: 'This deal room is closed; offers are not allowed',
     INVALID_ROLE_PAIR: 'Funding offers are only allowed between an Investor and a Startup',
+    OFFER_ALREADY_ACCEPTED: 'An offer has already been accepted in this deal room',
     PENDING_OFFER_EXISTS: 'A pending offer already exists for this deal room',
     INVALID_DECISION: 'decision must be Accepted or Rejected',
     OFFER_NOT_PENDING: 'This offer has already been responded to',
@@ -790,8 +791,12 @@ const DEAL_ROOM_TERM_SHEET_MESSAGES = {
     DEAL_ROOM_CLOSED: 'This deal room is closed; term sheet edits are not allowed',
     FORBIDDEN: 'You are not authorized to perform this action',
     INVALID_ROLE_PAIR: 'The B2B term sheet is only allowed between two B2B enterprises',
-    NOT_NEGOTIATION_STAGE: 'Term sheet edits are only allowed during the Negotiation stage'
+    NOT_NEGOTIATION_STAGE: 'Term sheet edits are only allowed during the Negotiation stage',
+    OFFERS_DISABLED: 'B2B users cannot send offers in a deal room'
 };
+
+// B2B users cannot send offers (the term sheet) in a deal room. Existing term sheets stay readable.
+const B2B_TERM_SHEET_EDITS_ENABLED = false;
 
 
 const CHAT_MESSAGE_TYPE = {
@@ -1109,7 +1114,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
 
     DEAL_ROOM_STAGE_REQUEST_STATUS, DEAL_ROOM_STAGE_MESSAGES, USER_ROLES_CODE, ADMIN_ROLES_CODE,
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
-    DEAL_ROOM_TERM_SHEET_MESSAGES, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
+    DEAL_ROOM_TERM_SHEET_MESSAGES, B2B_TERM_SHEET_EDITS_ENABLED, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
     SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG, INVOICE_SELLER, NOTIFICATION_MESSAGES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,

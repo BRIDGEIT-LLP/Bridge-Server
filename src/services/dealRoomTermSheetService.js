@@ -14,7 +14,7 @@ const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
 const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { DEAL_ROOM_STATUS, DEAL_ROOM_STAGES, DEAL_ROOM_TERM_SHEET_MESSAGES, USER_ROLES_CODE } = require('../utils/constant');
+const { DEAL_ROOM_STATUS, DEAL_ROOM_STAGES, DEAL_ROOM_TERM_SHEET_MESSAGES, USER_ROLES_CODE, B2B_TERM_SHEET_EDITS_ENABLED } = require('../utils/constant');
 const { validateTermSheetPayload } = require('../validations/dealRoomTermSheetValidation');
 
 // Both sides of the room must be B2B enterprises — mirrors getOfferParticipants in
@@ -56,6 +56,10 @@ const loadEligibleDealRoom = async (dealRoomId, userId) => {
 
 const updateTermSheet = async ({ dealRoomId, userId, ...formFields }) => {
     try {
+        if (!B2B_TERM_SHEET_EDITS_ENABLED) {
+            return ServiceResponse.error({ message: DEAL_ROOM_TERM_SHEET_MESSAGES.OFFERS_DISABLED, statusCode: 403 });
+        }
+
         const { error: validationError } = validateTermSheetPayload({ dealRoomId, ...formFields });
         if (validationError) {
             return ServiceResponse.error({ message: validationError.details.map((d) => d.message), statusCode: 400 });
