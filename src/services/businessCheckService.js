@@ -4,10 +4,13 @@ const companyRepository = require('../repositories/companyRepository');
 const kycInfoRepository = require('../repositories/kycInfoRepository');
 const cinVerificationService = require('./cinVerificationService');
 const gstVerificationService = require('./gstVerificationService');
+const panVerificationService = require('./panVerificationService');
+const userRepository = require('../repositories/userRepository');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { errorLogger } = require('../configs/logger');
 const { encrypt, decrypt } = require('../utils/encryption');
-const { GST_MESSAGES, CIN_MESSAGES, KYC_STATUS, BUSINESS_CHECK_MESSAGES, VERIFICATION_STATUS } = require('../utils/constant');
+const { buildNameMatch } = require('../utils/nameMatch');
+const { GST_MESSAGES, CIN_MESSAGES, PAN_MESSAGES, KYC_STATUS, BUSINESS_CHECK_MESSAGES, VERIFICATION_STATUS } = require('../utils/constant');
 
 const isFilled = (v) => typeof v === 'string' && v.trim() !== '';
 
@@ -73,7 +76,10 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
 
     // GSTIN: only roles that ask for it; anyone else sending one is ignored. Verification
     // queue (FRD §12.5) columns are set from the same live sandbox.co.in response so the
-    // reviewer sees a real result instead of a placeholder.
+    // reviewer sees a real result instead of a placeholder. Real SurePass verification
+    // (FRD §4.8) runs instead, for numbers on the dev-phase ALLOWED_GST_NO allowlist only
+    // (see gstVerificationService.maybeVerifyGstSurepass) — everyone else keeps today's
+    // sandbox.co.in-based check, completely unchanged.
     let gstPatch = null;
     if (gst && rules.gst !== 'none') {
         if (isFilled(company.gst_number)) {
@@ -81,7 +87,7 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
                 return ServiceResponse.error({ message: GST_MESSAGES.ALREADY_SET, statusCode: 400 });
             }
         } else {
-            const gstVerifyRes = await gstVerificationService.verifyGst(gst);
+            const gstVerifyRes = (await gstVerificationService.maybeVerifyGstSurepass(gst)) || await gstVerificationService.verifyGst(gst);
             if (!gstVerifyRes.success) {
                 return ServiceResponse.error({
                     message: gstVerifyRes.message || GST_MESSAGES.VERIFY_FAILED,
@@ -136,9 +142,59 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
         cinPatch = { mca_verification_status: VERIFICATION_STATUS.NOT_NEEDED };
     }
 
+    // PAN: real SurePass verification only for numbers on the dev-phase ALLOWED_PAN_NO
+    // allowlist (see panVerificationService.maybeVerifyPan) — everyone else keeps the
+    // existing format-check-only behaviour, format already enforced by the Joi schema
+    // before this service runs. A failure/non-allowlisted number leaves panPatch null,
+    // so the kyc_info row's verification_status stays at its 'waiting' default.
+    let panPatch = null;
+    if (pan && rules.pan !== 'none') {
+        const panVerifyRes = await panVerificationService.maybeVerifyPan(pan);
+        if (panVerifyRes) {
+            if (!panVerifyRes.success) {
+                return ServiceResponse.error({
+                    message: panVerifyRes.message || PAN_MESSAGES.VERIFY_FAILED,
+                    statusCode: panVerifyRes.statusCode || 400
+                });
+            }
+            const registeredName = panVerifyRes.data.realOutcome === 'passed' ? panVerifyRes.data.registeredName : null;
+            const user = await userRepository.getUserById(userId);
+            const declaredName = user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null;
+            const mcaRegisteredName = cinPatch?.mca_registered_name ?? company.mca_registered_name;
+            // App Design S03 (vs. declared name) and S49 (vs. MCA-registered name) —
+            // see buildNameMatch's doc comment.
+            const nameMatch = buildNameMatch(registeredName, [
+                { label: 'your declared name', value: declaredName },
+                { label: 'the MCA-registered company name', value: mcaRegisteredName }
+            ]);
+
+            panPatch = {
+                verification_status: statusForOutcome(panVerifyRes.data.realOutcome),
+                registered_name: registeredName,
+                verification_details: panVerifyRes.data.verificationDetails,
+                ...(nameMatch.status ? { name_match_status: nameMatch.status, name_match_note: nameMatch.note } : {})
+            };
+        }
+    }
+
+    // FRD §4.8 / App Design S03 + S49: cross-reference the declared company name
+    // against whatever government-registered name GST/CIN just confirmed (or, if
+    // neither was re-verified this call, whatever was already on record from an
+    // earlier save) — non-blocking, surfaced in the admin Verification queue.
+    const effectiveGstRegisteredName = gstPatch?.gst_registered_name ?? company.gst_registered_name;
+    const effectiveMcaRegisteredName = cinPatch?.mca_registered_name ?? company.mca_registered_name;
+    const companyNameMatch = buildNameMatch(company.company_name, [
+        { label: 'the GST-registered name', value: effectiveGstRegisteredName },
+        { label: 'the MCA-registered name', value: effectiveMcaRegisteredName }
+    ]);
+
     const transaction = await sequelize.transaction();
     try {
-        const identifierPatch = { ...(gstPatch || {}), ...(cinPatch || {}) };
+        const identifierPatch = {
+            ...(gstPatch || {}),
+            ...(cinPatch || {}),
+            ...(companyNameMatch.status ? { name_match_status: companyNameMatch.status, name_match_note: companyNameMatch.note } : {})
+        };
         if (Object.keys(identifierPatch).length) {
             await companyRepository.updateCompanyIdentifiers(companyId, identifierPatch, { transaction });
         }
@@ -157,7 +213,8 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
             const record = {
                 document_number: encryptedData,
                 document_number_iv: iv,
-                document_number_auth_tag: authTag
+                document_number_auth_tag: authTag,
+                ...(panPatch || {})
             };
             if (existing) {
                 await kycInfoRepository.updateKycRecord(existing.id, record, { transaction });
@@ -183,7 +240,14 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
             data: {
                 gst_verified: !!(gstPatch || (gst && company.is_gst_verified)),
                 cin_verified: !!(cinPatch || (cin && company.is_cin_verified)),
-                pan_saved: panSaved
+                pan_saved: panSaved,
+                pan_registered_name: panPatch?.registered_name ?? null,
+                pan_name_match_status: panPatch?.name_match_status ?? null,
+                pan_name_match_note: panPatch?.name_match_note ?? null,
+                gst_registered_name: effectiveGstRegisteredName ?? null,
+                mca_registered_name: effectiveMcaRegisteredName ?? null,
+                name_match_status: companyNameMatch.status ?? company.name_match_status ?? null,
+                name_match_note: companyNameMatch.note ?? company.name_match_note ?? null
             },
             message: BUSINESS_CHECK_MESSAGES.SAVED
         });
@@ -220,9 +284,15 @@ const getBusinessCheck = async ({ userId, companyId, roleId, role }) => {
 
     let panNumber = null;
     let panStatus = null;
+    let panRegisteredName = null;
+    let panNameMatchStatus = null;
+    let panNameMatchNote = null;
     const kyc = await kycInfoRepository.findKycRecord({ userId, companyId, roleId, documentType: 'PAN' });
     if (kyc) {
         panStatus = kyc.status;
+        panRegisteredName = kyc.registered_name ?? null;
+        panNameMatchStatus = kyc.name_match_status ?? null;
+        panNameMatchNote = kyc.name_match_note ?? null;
         if (kyc.document_number && kyc.document_number_iv && kyc.document_number_auth_tag) {
             panNumber = decrypt(kyc.document_number, kyc.document_number_iv, kyc.document_number_auth_tag);
         }
@@ -236,7 +306,14 @@ const getBusinessCheck = async ({ userId, companyId, roleId, role }) => {
             cin_number: readCompanyId(company, 'cin_number'),
             is_cin_verified: !!company.is_cin_verified,
             pan_number: panNumber,
-            pan_status: panStatus
+            pan_status: panStatus,
+            pan_registered_name: panRegisteredName,
+            pan_name_match_status: panNameMatchStatus,
+            pan_name_match_note: panNameMatchNote,
+            gst_registered_name: company.gst_registered_name ?? null,
+            mca_registered_name: company.mca_registered_name ?? null,
+            name_match_status: company.name_match_status ?? null,
+            name_match_note: company.name_match_note ?? null
         },
         message: BUSINESS_CHECK_MESSAGES.FETCHED
     });
