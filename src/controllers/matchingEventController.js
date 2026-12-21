@@ -79,6 +79,10 @@ const logMatchEvent = async (req, res, next) => {
 
     } catch (error) {
         errorLogger.error(error);
+        // "Not relevant" changes what the user sees, so a failed save must be reported.
+        if (req.body?.action === MATCHING_EVENT_ACTIONS.IRRELEVANT_FLAG) {
+            return HttpResponse.error(res, { message: 'Could not mark this profile as not relevant.', statusCode: 500 });
+        }
         // 200 with empty body so the frontend fire-and-forget never blocks UX on failure
         return HttpResponse.success(res, { message: 'Event skipped.', data: {}, statusCode: 200 });
     }

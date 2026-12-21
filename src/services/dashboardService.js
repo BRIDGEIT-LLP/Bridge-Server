@@ -126,7 +126,8 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
         const introductionsWaitingCount = (matches?.matches || []).length;
         const topIntroductions = (matches?.matches || []).slice(0, TOP_INTRODUCTIONS_LIMIT);
         const requestsForYou = (receivedConnections || [])
-            .filter((connection) => connection.status === CONNECTION_STATUS.PENDING)
+            // Viewed requests are still unanswered, so they stay until accepted, declined or deferred.
+            .filter((connection) => [CONNECTION_STATUS.PENDING, CONNECTION_STATUS.VIEWED].includes(connection.connection_status))
             .slice(0, REQUESTS_FOR_YOU_LIMIT);
 
         // Status/grace details for the Home screen's payment-failure banner, and the
