@@ -74,6 +74,10 @@ const getMatches = async (profileId, userRole, scope = 'flexible') => {
             allCandidates
         );
 
+        // "Not relevant" is permanent: these leave both the suggestions and the skipped list.
+        const notRelevantKeys = await matchingRepository.getNotRelevantKeys(userId);
+        eligibleCandidates = eligibleCandidates.filter((c) => !notRelevantKeys.has(`${c.id}:${c.role_id}`));
+
         // Strict scope: only candidates from the viewer's own state. Flexible (default): all states.
         if (scope === 'strict') {
             const ownState = (sourceProfile.state || '').trim().toLowerCase();

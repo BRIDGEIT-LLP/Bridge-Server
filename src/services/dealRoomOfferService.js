@@ -95,6 +95,12 @@ const loadEligibleDealRoom = async (dealRoomId, userId) => {
     return { dealRoom, participants };
 };
 
+// An accepted offer settles the terms, so no further offer can be started in the room.
+const hasAcceptedOffer = async (dealRoomId) => {
+    const offers = await dealRoomOfferRepository.findAllByDealRoomId(dealRoomId);
+    return offers.some((offer) => offer.status === DEAL_ROOM_OFFER_STATUS.ACCEPTED);
+};
+
 // Maps the camelCase socket/API payload to the snake_case DB columns.
 const toColumns = (formFields) => ({
     currency: formFields.currency,
@@ -127,6 +133,11 @@ const saveDraft = async ({ dealRoomId, offerId, userId, ...formFields }) => {
         if (participants.investor.userId !== userId) {
             await transaction.rollback();
             return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.FORBIDDEN, statusCode: 403 });
+        }
+
+        if (await hasAcceptedOffer(dealRoomId)) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.OFFER_ALREADY_ACCEPTED, statusCode: 409 });
         }
 
         const columns = toColumns(formFields);
@@ -198,6 +209,11 @@ const sendOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
         if (writeRestriction.restricted) {
             await transaction.rollback();
             return ServiceResponse.error({ message: writeRestriction.message, statusCode: 403 });
+        }
+
+        if (await hasAcceptedOffer(dealRoomId)) {
+            await transaction.rollback();
+            return ServiceResponse.error({ message: DEAL_ROOM_OFFER_MESSAGES.OFFER_ALREADY_ACCEPTED, statusCode: 409 });
         }
 
         const pending = await dealRoomOfferRepository.findPendingByDealRoomId(dealRoomId);

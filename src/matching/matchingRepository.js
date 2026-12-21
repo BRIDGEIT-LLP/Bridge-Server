@@ -109,6 +109,19 @@ const getSkippedKeys = async (userId) => {
     return new Set(rows.map((r) => `${r.match_profile_id}:${r.match_role_id}`));
 };
 
+/** Profiles the user marked "Not relevant": never recommended to them again. */
+const getNotRelevantKeys = async (userId) => {
+    const rows = await sequelize.query(
+        `SELECT DISTINCT match_profile_id, match_role_id
+         FROM matching_events
+         WHERE user_id = :userId
+           AND is_deleted IS NOT TRUE
+           AND action = 'irrelevant_flag'`,
+        { replacements: { userId }, type: QueryTypes.SELECT }
+    );
+    return new Set(rows.map((r) => `${r.match_profile_id}:${r.match_role_id}`));
+};
+
 /**
  * Reads the scoring values as { config_group: { config_key: number } }.
  * Anything the table does not provide comes from DEFAULT_SCORING_CONFIG.
@@ -135,5 +148,6 @@ module.exports = {
     getProfileWithRole,
     getCandidateProfiles,
     getSkippedKeys,
+    getNotRelevantKeys,
     getScoringConfig
 };
