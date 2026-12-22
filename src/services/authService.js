@@ -5,10 +5,11 @@ const { sequelize } = require('../models');
 const companyRepository = require('../repositories/companyRepository');
 const userRepository = require('../repositories/userRepository');
 const tokenService = require('./tokenService');
+const { sendTemplatedEmail } = require('./otp.service');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { hashPassword } = require('../utils/Helper');
-const { REGISTRATION_MESSAGES, AUTH_MESSAGES, USER_MESSAGES, KYC_STATUS, LOGIN_LOCKOUT_LIMITS, ROLE_SWITCH_MESSAGES } = require('../utils/constant');
+const { REGISTRATION_MESSAGES, AUTH_MESSAGES, USER_MESSAGES, KYC_STATUS, LOGIN_LOCKOUT_LIMITS, ROLE_SWITCH_MESSAGES, EMAIL_TEMPLATE_KEYS, REDIRECT_ROUTES } = require('../utils/constant');
 
 
 const getCompanyByEmail = async (email) => {
@@ -144,6 +145,14 @@ const updateChannelVerifiedStatus = async (channel, company_id) => {
     }
 };
 
+
+/** Welcome email, sent once both email and mobile are verified. The link uses FRONTEND_BASE_URL from .env. */
+const sendRegistrationWelcomeEmail = async (company, user) => {
+    await sendTemplatedEmail(company.company_email, EMAIL_TEMPLATE_KEYS.REGISTRATION_WELCOME, {
+        userName: [user?.first_name, user?.last_name].filter(Boolean).join(' ') || 'User',
+        profileUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.REGISTRATION.BUILD_USER_PROFILE}`
+    });
+};
 
 const checkPassword = async (password, hashedPassword) => {
     try {
@@ -635,6 +644,7 @@ const getRegistrationState = async ({ companyId, userId, roleCode }) => {
 };
 
 module.exports = {
+    sendRegistrationWelcomeEmail,
     getRegistrationState,
     updateUnverifiedContact,
     checkPassword,

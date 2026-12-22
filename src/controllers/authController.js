@@ -308,6 +308,10 @@ const verifyOtp = async (req, res, next) => {
             res.cookie(COOKIE_NAMES.REFRESH_TOKEN, refreshToken, cookieOptions(env.JWT.REFRESH_EXPIRY));
             res.clearCookie(COOKIE_NAMES.MFA_TOKEN, clearCookieOptions());
 
+            // Not awaited: a mail failure or delay must not affect verification.
+            authService.sendRegistrationWelcomeEmail(companyData, user)
+                .catch((mailError) => errorLogger.error(mailError));
+
             return HttpResponse.success(res, {
                 message: OTP_MESSAGES.OTP_VERIFY_SUCCESS,
                 data: { bothChannelsVerified: true, first_name, last_name, role },
