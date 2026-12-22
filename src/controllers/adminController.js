@@ -354,6 +354,10 @@ const kycReviewAction = async (req, res, next) => {
         const adminId = req.adminId;
         const { company_id, action, rejection_reason } = req.body;
 
+        if (!['approve', 'reject'].includes(action)) {
+            return HttpResponse.error(res, { message: 'action must be approve or reject', statusCode: 400 });
+        }
+
         if (!company_id || !action) {
             return HttpResponse.error(res, { message: 'company_id and action are required', statusCode: 400 });
         }

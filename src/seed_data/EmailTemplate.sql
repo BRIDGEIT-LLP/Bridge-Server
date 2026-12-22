@@ -261,5 +261,29 @@ Open Deal Room: {{dealRoomUrl}}
 
 Best regards,
 Team Bridge',
- 'Placeholders: {{userName}}, {{uploaderName}}, {{documentName}}, {{dealRoomUrl}}. Sent to the other party when a document is uploaded to the Deal Room vault.', false, now())
+ 'Placeholders: {{userName}}, {{uploaderName}}, {{documentName}}, {{dealRoomUrl}}. Sent to the other party when a document is uploaded to the Deal Room vault.', false, now()),
+('REGISTRATION_WELCOME',
+ 'Welcome to Bridge – Complete Your Profile',
+ '<p>Dear {{userName}},</p>
+<p>Welcome to Bridge!</p>
+<p>Thank you for registering on the Bridge platform. To get started, please complete your profile and submit the required information and documents for verification.</p>
+<p>You can continue your onboarding using the link below.</p>
+<p><a href="{{profileUrl}}">Complete Your Profile</a></p>
+<p>If you need any assistance, please contact our support team.</p>
+<p>Best regards,<br>Team Bridge</p>',
+ 'Dear {{userName}},
+
+Welcome to Bridge!
+
+Thank you for registering on the Bridge platform. To get started, please complete your profile and submit the required information and documents for verification.
+
+You can continue your onboarding using the link below.
+
+Complete Your Profile: {{profileUrl}}
+
+If you need any assistance, please contact our support team.
+
+Best regards,
+Team Bridge',
+ 'Placeholders: {{userName}}, {{profileUrl}}. Sent once when both email and mobile OTPs are verified during registration.', false, now())
 ON CONFLICT (template_key) WHERE is_deleted = false DO NOTHING;
