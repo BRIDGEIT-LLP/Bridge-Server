@@ -4,6 +4,7 @@ const { isValueAllowedForSurepass } = require('../utils/surepassAllowlist');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { PAN_MESSAGES } = require('../utils/constant');
+const { maskId } = require('../utils/maskPii');
 
 /**
  * Found via internet reference material (not SurePass's own docs/support), so
@@ -36,7 +37,7 @@ const verifyPanSurepass = async (panNumber) => {
 
         const body = response.data;
         if (!body?.success || body?.data?.status !== 'valid') {
-            errorLogger.error(`SurePass rejected PAN ${panNumber}: ${body?.message}`);
+            errorLogger.error(`SurePass rejected PAN ${maskId(panNumber)}: ${body?.message}`);
             return ServiceResponse.success({
                 message: PAN_MESSAGES.VERIFY_FAILED,
                 data: { verified: false, realOutcome: 'rejected', registeredName: null, verificationDetails: body }
@@ -55,7 +56,7 @@ const verifyPanSurepass = async (panNumber) => {
         });
     } catch (error) {
         const httpStatus = error.response?.status;
-        errorLogger.error(`SurePass PAN verification failed for ${panNumber} (status ${httpStatus}): ${error.message}`);
+        errorLogger.error(`SurePass PAN verification failed for ${maskId(panNumber)} (status ${httpStatus}): ${error.message}`);
         return ServiceResponse.success({
             message: PAN_MESSAGES.VERIFICATION_SERVICE_ERROR,
             data: { verified: false, realOutcome: 'unknown', registeredName: null, verificationDetails: null }
