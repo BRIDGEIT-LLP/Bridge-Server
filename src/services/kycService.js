@@ -17,6 +17,7 @@ const AADHAAR_PATTERN = /^[0-9]{12}$/;
 const DEFAULT_REQUIRED_DOCS = ['AADHAAR', 'PAN'];
 const userRepository = require('../repositories/userRepository');
 const { sendTemplatedEmail } = require('./otp.service');
+const notificationEvents = require('./notificationEvents');
 
 /** "Verification submission received" email. The login link uses FRONTEND_BASE_URL from the environment's .env. */
 const sendKycSubmissionReceivedEmail = async ({ companyId, userId }) => {
@@ -613,6 +614,16 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
         // Best effort, after commit: Postgres is the source of truth.
         if (isEmailBlocked) {
             await emailBlockService.invalidateSessionCache(blockedUserIds);
+        }
+
+        // In-app notifications, after commit and only for a real state change (not a double click).
+        // A blocked user can no longer sign in, so a rejection that blocks them is not announced in-app
+        // (same rule as the rejection email).
+        if (action === 'approve' && existingCompany.kyc_status !== KYC_STATUS.APPROVED) {
+            notificationEvents.kycApproved({ companyId });
+        }
+        if (action === 'reject' && existingCompany.kyc_status !== KYC_STATUS.REJECTED && !isEmailBlocked) {
+            notificationEvents.kycRejected({ companyId, reason });
         }
 
         const data = typeof updatedCompany?.toJSON === 'function' ? updatedCompany.toJSON() : updatedCompany;

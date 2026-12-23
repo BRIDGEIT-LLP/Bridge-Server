@@ -108,3 +108,17 @@ INSERT INTO public.permission_master (permission_key, description, created_by, c
 ('USER.VIEW_DASHBOARD', 'View own dashboard stat cards', (select id from "admin" a where a.email = 'admin@test.com'), now()),
 ('ADMIN_DASHBOARD.VIEW', 'View admin dashboard', (select id from "admin" a where a.email = 'admin@test.com'), now()),
 ('SUPER_ADMIN_DASHBOARD.VIEW', 'View super admin dashboard', (select id from "admin" a where a.email = 'admin@test.com'), now());
+
+-- Notifications (idempotent; also applied by migration 20261222100000)
+INSERT INTO public.permission_master (permission_key, description, created_by, created_at)
+SELECT 'NOTIFICATION.VIEW', 'View own in-app notifications and unread count', (select id from "admin" a where a.email = 'admin@test.com'), now()
+WHERE NOT EXISTS (SELECT 1 FROM permission_master WHERE permission_key = 'NOTIFICATION.VIEW');
+INSERT INTO public.permission_master (permission_key, description, created_by, created_at)
+SELECT 'NOTIFICATION.MARK_READ', 'Mark in-app notifications as read', (select id from "admin" a where a.email = 'admin@test.com'), now()
+WHERE NOT EXISTS (SELECT 1 FROM permission_master WHERE permission_key = 'NOTIFICATION.MARK_READ');
+INSERT INTO public.permission_master (permission_key, description, created_by, created_at)
+SELECT 'NOTIFICATION.VIEW_PREFERENCES', 'View own notification preferences', (select id from "admin" a where a.email = 'admin@test.com'), now()
+WHERE NOT EXISTS (SELECT 1 FROM permission_master WHERE permission_key = 'NOTIFICATION.VIEW_PREFERENCES');
+INSERT INTO public.permission_master (permission_key, description, created_by, created_at)
+SELECT 'NOTIFICATION.UPDATE_PREFERENCES', 'Update own notification preferences', (select id from "admin" a where a.email = 'admin@test.com'), now()
+WHERE NOT EXISTS (SELECT 1 FROM permission_master WHERE permission_key = 'NOTIFICATION.UPDATE_PREFERENCES');

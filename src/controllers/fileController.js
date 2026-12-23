@@ -11,6 +11,7 @@ const { encrypt, decrypt } = require("../utils/encryption");
 const userRepository = require("../repositories/userRepository");
 const { canConnect } = require("../matching/eligibilityService");
 const { isValidUUID } = require("../utils/Helper");
+const notificationEvents = require("../services/notificationEvents");
 
 // Container signatures for the accepted intro-video formats. The multipart mimetype
 // is client-supplied, so confirm the bytes really are mp4/mov (ISO BMFF "ftyp") or webm (EBML).
@@ -314,6 +315,7 @@ const saveKycInfo = async (req, res) => {
             if (result.data.submittedForReview) {
                 // Not awaited, and errors are only logged: the documents are already saved, so a failed or
                 // slow email must not break or delay this request.
+                notificationEvents.kycSubmitted({ companyId, userId });
                 kycService.sendKycSubmissionReceivedEmail({ companyId, userId })
                     .catch((error) => errorLogger.error('KYC submission email failed:', error));
             }

@@ -37,6 +37,7 @@ const faqRoutes = require('./routes/faqRoutes');
 const subscriptionRoutes = require('./routes/subscriptionRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const { registerSubscriptionJobs } = require('./jobs/subscriptionJobs');
+const { registerNotificationJobs } = require('./jobs/notificationJobs');
 
 const app = express();
 
@@ -119,6 +120,7 @@ server.listen(SERVER_PORT, () => {
             adminSuspensionCacheService.loadSuspendedAdminsIntoCache()
                 .catch(err => console.error('Failed to load suspended admins into Redis:', err));
             registerSubscriptionJobs();
+            registerNotificationJobs();
         })
         .catch(err => console.error('Unable to connect to the database:', err));
     console.info(`Server is running on port http://localhost:${SERVER_PORT}`);

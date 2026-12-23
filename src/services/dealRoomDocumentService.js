@@ -12,6 +12,7 @@ const { uploadToBucket, getFileBuffer } = require('./s3.service');
 const { addPdfWatermark, addImageWatermark } = require('./watermark.service');
 const { waterMarkFunction } = require('../utils/Helper');
 const { CHAT_MEDIA_RULES } = require('../configs/scan');
+const notificationEvents = require('./notificationEvents');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { DEAL_ROOM_STAGES, DEAL_ROOM_DOCUMENT_MESSAGES, S3_FILE_TYPE, REDIRECT_ROUTES } = require('../utils/constant');
 
@@ -60,6 +61,8 @@ const upload = async ({ dealRoomId, userId, roleId, companyId, file, downloadAll
             stage: dealRoom.stage,
             created_by: userId
         });
+
+        notificationEvents.documentUploaded({ dealRoom, actorUserId: userId, fileName: file.originalname });
 
         return ServiceResponse.success({
             data: saved.toJSON(),

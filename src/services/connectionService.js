@@ -9,6 +9,7 @@ const companyRepository = require('../repositories/companyRepository');
 const { sendTemplatedEmail } = require('./otp.service');
 const userLimitConfigRepository = require('../repositories/userLimitConfigRepository');
 const dealRoomService = require('./dealRoomService');
+const notificationEvents = require('./notificationEvents');
 const adminConfigService = require('./adminConfigService');
 const { canConnect } = require('../matching/eligibilityService');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -208,6 +209,7 @@ const sendRequest = async ({ requesterUserId, requesterRoleId, requesterCompanyI
         }, { transaction });
 
         await transaction.commit();
+        notificationEvents.connectionRequestReceived(connection);
         return ServiceResponse.success({ data: connection, message: CONNECTION_MESSAGES.REQUEST_SENT, statusCode: 201 });
 
     } catch (error) {
@@ -275,6 +277,13 @@ const changeStatus = async ({ connectionId, status, reason, userId }) => {
         }
 
         await transaction.commit();
+        // Withdrawn is the requester's own action, so only the recipient's four outcomes notify.
+        if ([CONNECTION_STATUS.ACCEPTED, CONNECTION_STATUS.DECLINED, CONNECTION_STATUS.DEFERRED, CONNECTION_STATUS.VIEWED].includes(status)) {
+            notificationEvents.connectionResponded({ connection, outcome: status.toLowerCase(), dealRoomId });
+        }
+        if (dealRoomId) {
+            notificationEvents.dealRoomCreated({ connection, dealRoomId });
+        }
         return ServiceResponse.success({ data: {connection: updated, deal_room_id: dealRoomId}, message: CONNECTION_MESSAGES[`REQUEST_${status.toUpperCase()}`], statusCode: 200 });
 
     } catch (error) {
