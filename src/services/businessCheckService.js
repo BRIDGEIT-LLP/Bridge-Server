@@ -149,7 +149,14 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
     // so the kyc_info row's verification_status stays at its 'waiting' default.
     let panPatch = null;
     if (pan && rules.pan !== 'none') {
-        const panVerifyRes = await panVerificationService.maybeVerifyPan(pan);
+        // Same "skip if this exact value is already on file" guard the GST/CIN branches
+        // above apply — without it, every draft save/Continue click re-bills the paid
+        // SurePass PAN call even when the PAN hasn't changed since it was last verified.
+        const existingPanRecord = await kycInfoRepository.findKycRecord({ userId, companyId, roleId, documentType: 'PAN' });
+        const existingPanNumber = existingPanRecord?.document_number && existingPanRecord.document_number_iv && existingPanRecord.document_number_auth_tag
+            ? decrypt(existingPanRecord.document_number, existingPanRecord.document_number_iv, existingPanRecord.document_number_auth_tag)
+            : null;
+        const panVerifyRes = existingPanNumber === pan ? null : await panVerificationService.maybeVerifyPan(pan);
         if (panVerifyRes) {
             if (!panVerifyRes.success) {
                 return ServiceResponse.error({
