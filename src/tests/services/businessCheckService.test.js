@@ -15,7 +15,7 @@ jest.mock('../../repositories/kycInfoRepository', () => ({
     updateKycRecord: jest.fn()
 }));
 jest.mock('../../services/cinVerificationService', () => ({ verifyCin: jest.fn() }));
-jest.mock('../../services/gstVerificationService', () => ({ verifyGst: jest.fn() }));
+jest.mock('../../services/gstVerificationService', () => ({ verifyGst: jest.fn(), maybeVerifyGstSurepass: jest.fn(() => Promise.resolve(null)) }));
 jest.mock('../../configs/logger', () => ({ errorLogger: { error: jest.fn() } }));
 jest.mock('../../utils/encryption', () => ({
     encrypt: jest.fn(() => ({ encryptedData: 'enc', iv: 'iv', authTag: 'tag' }))
@@ -53,7 +53,12 @@ describe('businessCheckService.saveBusinessCheck', () => {
         expect(gstVerificationService.verifyGst).toHaveBeenCalledWith(GSTIN);
         expect(cinVerificationService.verifyCin).toHaveBeenCalledWith(CIN);
         expect(companyRepository.updateCompanyIdentifiers).toHaveBeenCalledWith(
-            'c1', { gst_number: GSTIN, is_gst_verified: true, cin_number: CIN, is_cin_verified: true }, { transaction: mockTx }
+            'c1',
+            {
+                gst_number: GSTIN, is_gst_verified: true, gst_verification_status: 'check', gst_registered_name: null,
+                cin_number: CIN, is_cin_verified: true, mca_verification_status: 'check', mca_registered_name: null
+            },
+            { transaction: mockTx }
         );
         expect(kycInfoRepository.createKycRecord).not.toHaveBeenCalled();
     });
@@ -82,7 +87,9 @@ describe('businessCheckService.saveBusinessCheck', () => {
         expect(res.success).toBe(true);
         expect(cinVerificationService.verifyCin).toHaveBeenCalledWith(CIN);
         expect(companyRepository.updateCompanyIdentifiers).toHaveBeenCalledWith(
-            'c1', { cin_number: CIN, is_cin_verified: true }, { transaction: mockTx }
+            'c1',
+            { gst_verification_status: 'not_needed', cin_number: CIN, is_cin_verified: true, mca_verification_status: 'check', mca_registered_name: null },
+            { transaction: mockTx }
         );
         expect(kycInfoRepository.createKycRecord).toHaveBeenCalledWith(
             expect.objectContaining({ document_type: 'PAN', document_number: 'enc', document_number_iv: 'iv', document_number_auth_tag: 'tag' }),
@@ -95,7 +102,9 @@ describe('businessCheckService.saveBusinessCheck', () => {
         const res = await saveBusinessCheck({ ...ids, role: 'INVESTOR', body: { pan_number: PAN } });
         expect(res.success).toBe(true);
         expect(cinVerificationService.verifyCin).not.toHaveBeenCalled();
-        expect(companyRepository.updateCompanyIdentifiers).not.toHaveBeenCalled();
+        expect(companyRepository.updateCompanyIdentifiers).toHaveBeenCalledWith(
+            'c1', { gst_verification_status: 'not_needed', mca_verification_status: 'not_needed' }, { transaction: mockTx }
+        );
     });
 
     test('a failed CIN verification stores nothing', async () => {
@@ -134,7 +143,9 @@ describe('businessCheckService.saveBusinessCheck', () => {
     test('a draft with nothing filled in is accepted and remembers the step', async () => {
         const res = await saveBusinessCheck({ ...ids, role: 'STARTUP', body: {}, draft: true, step: 'business' });
         expect(res.success).toBe(true);
-        expect(companyRepository.updateCompanyIdentifiers).not.toHaveBeenCalled();
+        expect(companyRepository.updateCompanyIdentifiers).toHaveBeenCalledWith(
+            'c1', { gst_verification_status: 'not_needed' }, { transaction: mockTx }
+        );
         expect(companyRepository.setDraftStep).toHaveBeenCalledWith('u1', 'c1', 2, 'business', { transaction: mockTx });
     });
 
@@ -145,7 +156,9 @@ describe('businessCheckService.saveBusinessCheck', () => {
             expect.objectContaining({ document_type: 'PAN', document_number: 'enc' }),
             { transaction: mockTx }
         );
-        expect(companyRepository.updateCompanyIdentifiers).not.toHaveBeenCalled();
+        expect(companyRepository.updateCompanyIdentifiers).toHaveBeenCalledWith(
+            'c1', { gst_verification_status: 'not_needed' }, { transaction: mockTx }
+        );
     });
 
     test('without draft the missing fields are still refused', async () => {

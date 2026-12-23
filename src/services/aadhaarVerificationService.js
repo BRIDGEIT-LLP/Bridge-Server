@@ -15,7 +15,7 @@ const { maskId } = require('../utils/maskPii');
  * assumptions (`success` boolean + `data` object) are a reasonable starting
  * guess, not a confirmed contract.
  */
-const AADHAAR_VALIDATION_ENDPOINT = '/api/v1/aadhaar-validation/aadhaar-number';
+const AADHAAR_VALIDATION_ENDPOINT = '/aadhaar-validation/aadhaar-number';
 
 /**
  * Lightweight Aadhaar *number* validation only — confirms the number is a
