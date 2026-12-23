@@ -38,6 +38,22 @@ module.exports = (sequelize) => {
             allowNull: false
         },
 
+        // UI tab the notification is filed under (requests / messages / offers /
+        // account / introductions). Derived from `type` — see utils/notificationTypes.js.
+        category: {
+            type: DataTypes.STRING(30),
+            allowNull: false,
+            defaultValue: 'account'
+        },
+
+        // At most one UNREAD notification per (user, dedupe_key): repeat events
+        // (e.g. 5 chat messages in the same deal room) update that row instead
+        // of piling up. Enforced by a partial unique index.
+        dedupe_key: {
+            type: DataTypes.STRING(150),
+            allowNull: true
+        },
+
         title: {
             type: DataTypes.STRING(255),
             allowNull: false
@@ -103,6 +119,10 @@ module.exports = (sequelize) => {
         tableName: 'notification',
         timestamps: true,
         initialAutoIncrement: 1,
+        indexes: [
+            { name: 'notification_user_company_read_created_idx', fields: ['user_id', 'company_id', 'is_read', 'created_at'] },
+            { name: 'notification_user_category_created_idx', fields: ['user_id', 'category', 'created_at'] }
+        ],
         createdAt: 'created_at',
         updatedAt: 'updated_at'
     });

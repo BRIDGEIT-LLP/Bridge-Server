@@ -95,24 +95,36 @@ const expireEndedSubscriptions = async () => {
 };
 
 /**
- * Expiry reminders (FRD §3.9) — "Expiring Soon" banner support, fired once on
- * the 3-day mark and once on the 1-day mark before end_date.
+ * Expiry reminders (BRD §17 events 21/23/24/34). Paid memberships are warned 7 and 1
+ * day(s) before end_date; Discovery trials 2 days before. Each (subscription, day-mark)
+ * is delivered exactly once, so a re-run of the job never duplicates a reminder.
  */
+const EXPIRY_REMINDER_DAYS = { active: [7, 1], trial: [2] };
+
 const sendExpiryReminders = async () => {
     try {
-        for (const daysAhead of [3, 1]) {
+        for (const daysAhead of [...new Set(Object.values(EXPIRY_REMINDER_DAYS).flat())]) {
             const targetDate = addDays(new Date(), daysAhead);
             const expiring = await subscriptionRepository.findSubscriptionsExpiringOn(targetDate);
 
             for (const subscription of expiring) {
                 try {
+                    const kind = subscription.status === 'trial' ? 'trial' : 'active';
+                    if (!EXPIRY_REMINDER_DAYS[kind]?.includes(daysAhead)) continue;
+
+                    const dayWord = daysAhead === 1 ? 'tomorrow' : `in ${daysAhead} days`;
+                    const endsOn = format(subscription.end_date, 'dd MMM yyyy');
                     await notificationService.notifyUser({
                         userId: subscription.user_id,
                         companyId: subscription.company_id,
-                        type: 'SUBSCRIPTION_EXPIRY_REMINDER',
-                        title: daysAhead === 1 ? 'Membership expires tomorrow' : 'Membership expiring soon',
-                        message: `Your ${subscription.plan?.plan_name ?? 'membership'} ends on ${format(subscription.end_date, 'dd MMM yyyy')}. Renew to keep uninterrupted access.`,
-                        data: { subscription_id: subscription.id, days_ahead: daysAhead }
+                        type: kind === 'trial' ? 'TRIAL_EXPIRY_REMINDER' : 'SUBSCRIPTION_EXPIRY_REMINDER',
+                        title: kind === 'trial' ? `Discovery trial ends ${dayWord}` : `Membership expires ${dayWord}`,
+                        message: kind === 'trial'
+                            ? `Your Discovery trial ends on ${endsOn}. Become a member to keep full access.`
+                            : `Your ${subscription.plan?.plan_name ?? 'membership'} ends on ${endsOn}. Renew to keep uninterrupted access.`,
+                        data: { subscription_id: subscription.id, days_ahead: daysAhead },
+                        dedupeKey: `expiry-reminder:${subscription.id}:${daysAhead}`,
+                        once: true
                     });
                 } catch (rowError) {
                     errorLogger.error(rowError);

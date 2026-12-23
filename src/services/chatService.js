@@ -7,6 +7,7 @@ const mediaRepository = require('../repositories/mediaRepository');
 const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
 const subscriptionService = require('./subscriptionService');
+const notificationEvents = require('./notificationEvents');
 const { uploadToBucket, getFileBuffer } = require('./s3.service');
 const { CHAT_MEDIA_RULES } = require('../configs/scan');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -67,6 +68,8 @@ const sendMessage = async ({ dealRoomId, senderUserId, senderRoleId, message }) 
             created_by: senderUserId
         });
 
+        notificationEvents.newChatMessage({ dealRoom, senderUserId, text: message });
+
         return ServiceResponse.success({
             data: { ...saved.toJSON(), message_type: CHAT_MESSAGE_TYPE.TEXT },
             message: CHAT_MESSAGES.SEND_SUCCESS,
@@ -124,6 +127,8 @@ const sendMediaMessage = async ({ dealRoomId, senderUserId, senderRoleId, sender
         });
 
         const { caption: savedCaption, media_type, ...savedMedia } = saved.toJSON();
+
+        notificationEvents.newChatMessage({ dealRoom, senderUserId, text: savedCaption });
 
         return ServiceResponse.success({
             data: { ...savedMedia, message: savedCaption, message_type: media_type },
@@ -195,6 +200,8 @@ const markRead = async (dealRoomId, userId) => {
             await transaction.rollback();
             throw err;
         }
+
+        notificationEvents.chatOpened({ dealRoomId, userId });
 
         return ServiceResponse.success({ message: CHAT_MESSAGES.MARK_READ_SUCCESS, statusCode: 200 });
     } catch (error) {

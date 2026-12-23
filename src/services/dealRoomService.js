@@ -3,6 +3,7 @@
 const { sequelize } = require('../models');
 const { errorLogger } = require('../configs/logger');
 const dealRoomRepository = require('../repositories/dealRoomRepository');
+const notificationEvents = require('./notificationEvents');
 const dealRoomArchiveRepository = require('../repositories/dealRoomArchiveRepository');
 const dealRoomStageRequestRepository = require('../repositories/dealRoomStageRequestRepository');
 const dealRoomStageRequestLogRepository = require('../repositories/dealRoomStageRequestLogRepository');
@@ -61,6 +62,7 @@ const archiveDealRoom = async (dealRoomId, userId) => {
         }
 
         const created = await dealRoomArchiveRepository.archive(dealRoomId, userId);
+        notificationEvents.dealRoomClosedOrArchived({ dealRoom, actorUserId: userId, action: 'Archived' });
         return ServiceResponse.success({ data: created, message: DEAL_ROOM_MESSAGES.ARCHIVE_SUCCESS, statusCode: 200 });
     } catch (error) {
         errorLogger.error(error);
@@ -140,6 +142,7 @@ const closeDealRoom = async (dealRoomId, { reason, userId }) => {
         }, { transaction });
 
         await transaction.commit();
+        notificationEvents.dealRoomClosedOrArchived({ dealRoom, actorUserId: userId, action: 'Closed', reason });
         return ServiceResponse.success({ data: updated, message: DEAL_ROOM_MESSAGES.CLOSE_SUCCESS, statusCode: 200 });
     } catch (error) {
         await transaction.rollback();
@@ -218,6 +221,7 @@ const requestStageUpdate = async ({ dealRoomId, requestedStage, requestedByUserI
         }, { transaction });
 
         await transaction.commit();
+        notificationEvents.stageRequested({ dealRoom, stageRequest, actorUserId: requestedByUserId });
         return ServiceResponse.success({ data: stageRequest, message: DEAL_ROOM_STAGE_MESSAGES.REQUEST_SUCCESS, statusCode: 201 });
     } catch (error) {
         await transaction.rollback();
@@ -335,6 +339,7 @@ const respondStageUpdate = async ({ dealRoomId, requestId, decision, respondedBy
         }
 
         await transaction.commit();
+        notificationEvents.stageResponded({ dealRoom, stageRequest, decision, actorUserId: respondedByUserId });
         return ServiceResponse.success({
             data: { request: updatedRequest, dealRoom: updatedDealRoom },
             message: DEAL_ROOM_STAGE_MESSAGES.RESPOND_SUCCESS,

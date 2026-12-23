@@ -1,7 +1,7 @@
 'use strict';
 
 const { Op } = require('sequelize');
-const { UserSubscription, SubscriptionPlan, User, SubscriptionPaymentTransaction, SubscriptionAdminAction } = require('../models');
+const { UserSubscription, SubscriptionPlan, User, SubscriptionPaymentTransaction, SubscriptionAdminAction, CompanyUserRole, CompanyRoleMaster } = require('../models');
 
 /**
  * Creates a new user_subscription row inside a sequelize transaction.
@@ -459,6 +459,29 @@ const expireSubscription = async (subscriptionId) => {
  * falls on the given calendar day — backs the 3-day/1-day expiry reminders
  * (FRD §3.9). Includes the plan + user for the reminder notification/email.
  */
+/**
+ * Users currently in their Discovery trial, with the role code the matching engine needs —
+ * the audience of the daily AI-match digest.
+ */
+const findActiveTrialRecipients = async () => {
+    const trials = await UserSubscription.findAll({
+        where: { status: 'trial', end_date: { [Op.gt]: new Date() }, is_deleted: false },
+        attributes: ['user_id', 'company_id']
+    });
+    const recipients = [];
+    for (const trial of trials) {
+        const userRole = await CompanyUserRole.findOne({
+            where: { user_id: trial.user_id, company_id: trial.company_id, is_deleted: false },
+            include: [{ model: CompanyRoleMaster, as: 'role', attributes: ['role_code'] }],
+            order: [['is_default_role', 'DESC']]
+        });
+        if (userRole?.role?.role_code) {
+            recipients.push({ userId: trial.user_id, companyId: trial.company_id, roleCode: userRole.role.role_code });
+        }
+    }
+    return recipients;
+};
+
 const findSubscriptionsExpiringOn = async (targetDate) => {
     const startOfDay = new Date(targetDate);
     startOfDay.setHours(0, 0, 0, 0);
@@ -502,6 +525,7 @@ module.exports = {
     findExpiredGraceSubscriptions,
     suspendSubscription,
     findSubscriptionsExpiringOn,
+    findActiveTrialRecipients,
     findTrialSubscription,
     findEverTrialSubscription,
     listAllSubscriptions,

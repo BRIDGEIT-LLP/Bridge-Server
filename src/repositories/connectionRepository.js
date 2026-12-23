@@ -85,6 +85,22 @@ const countRequestsInWindow = async (userId, windowStart, windowEnd) => {
     });
 };
 
+/**
+ * Requests still sitting in 'Deferred' whose most recent deferral happened at or before
+ * `deferredBefore` — the candidates for the "deferred request reminder".
+ */
+const findDeferredBefore = async (deferredBefore) => {
+    return await sequelize.query(
+        `SELECT c.id, c.requester_user_id, c.requester_company_id, c.recipient_user_id, c.recipient_company_id
+         FROM user_connection c
+         WHERE c.status = :deferred
+           AND c.is_deleted = false
+           AND (SELECT MAX(l.created_at) FROM user_connection_status_log l
+                WHERE l.connection_id = c.id AND l.status = :deferred) <= :deferredBefore`,
+        { replacements: { deferred: CONNECTION_STATUS.DEFERRED, deferredBefore }, type: QueryTypes.SELECT }
+    );
+};
+
 const findSentByUser = async (userId, roleId) => {
     return await sequelize.query(
         `SELECT
@@ -191,6 +207,7 @@ const findReceivedByUser = async (userId, roleId) => {
 };
 
 module.exports = {
+    findDeferredBefore,
     findExistingConnection,
     softDeleteReopenableConnections,
     findRecipientCompanyUserRole,

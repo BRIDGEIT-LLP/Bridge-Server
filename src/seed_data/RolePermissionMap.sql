@@ -331,3 +331,17 @@ VALUES('SUPER_ADMIN', (SELECT id FROM permission_master WHERE permission_key = '
 INSERT INTO role_permission_map
 (user_type, permission_id, created_at, created_by, updated_at, updated_by, is_deleted, deleted_at, deleted_by)
 VALUES('SUPER_ADMIN', (SELECT id FROM permission_master WHERE permission_key = 'SUPER_ADMIN_DASHBOARD.VIEW'), now(), (select id from "admin" a where email = 'admin@test.com'), NULL, NULL, false, NULL, NULL);
+
+-- Notifications (idempotent; also applied by migration 20261222100000)
+INSERT INTO role_permission_map (user_type, permission_id, created_at, created_by, is_deleted)
+SELECT 'USER', pm.id, now(), (select id from "admin" a where a.email = 'admin@test.com'), false FROM permission_master pm
+WHERE pm.permission_key = 'NOTIFICATION.VIEW' AND NOT EXISTS (SELECT 1 FROM role_permission_map r WHERE r.permission_id = pm.id AND r.user_type = 'USER');
+INSERT INTO role_permission_map (user_type, permission_id, created_at, created_by, is_deleted)
+SELECT 'USER', pm.id, now(), (select id from "admin" a where a.email = 'admin@test.com'), false FROM permission_master pm
+WHERE pm.permission_key = 'NOTIFICATION.MARK_READ' AND NOT EXISTS (SELECT 1 FROM role_permission_map r WHERE r.permission_id = pm.id AND r.user_type = 'USER');
+INSERT INTO role_permission_map (user_type, permission_id, created_at, created_by, is_deleted)
+SELECT 'USER', pm.id, now(), (select id from "admin" a where a.email = 'admin@test.com'), false FROM permission_master pm
+WHERE pm.permission_key = 'NOTIFICATION.VIEW_PREFERENCES' AND NOT EXISTS (SELECT 1 FROM role_permission_map r WHERE r.permission_id = pm.id AND r.user_type = 'USER');
+INSERT INTO role_permission_map (user_type, permission_id, created_at, created_by, is_deleted)
+SELECT 'USER', pm.id, now(), (select id from "admin" a where a.email = 'admin@test.com'), false FROM permission_master pm
+WHERE pm.permission_key = 'NOTIFICATION.UPDATE_PREFERENCES' AND NOT EXISTS (SELECT 1 FROM role_permission_map r WHERE r.permission_id = pm.id AND r.user_type = 'USER');
