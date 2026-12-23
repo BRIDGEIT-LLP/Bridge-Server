@@ -14,6 +14,7 @@ const HttpResponse = require('../utils/HttpResponse');
 const { maskPhone, maskEmail } = require('../utils/Helper');
 const { COOKIE_NAMES, cookieOptions, clearCookieOptions } = require('../utils/token');
 const env = require('../configs/env_configs');
+const notificationEvents = require('../services/notificationEvents');
 
 /** Cookie options — httpOnly so JS can't read the token. */
 const ACCESS_COOKIE_OPTS = {
@@ -309,6 +310,7 @@ const verifyOtp = async (req, res, next) => {
             res.clearCookie(COOKIE_NAMES.MFA_TOKEN, clearCookieOptions());
 
             // Not awaited: a mail failure or delay must not affect verification.
+            if (user) notificationEvents.welcome({ userId: user.id, companyId: companyData.id });
             authService.sendRegistrationWelcomeEmail(companyData, user)
                 .catch((mailError) => errorLogger.error(mailError));
 

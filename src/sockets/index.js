@@ -14,6 +14,8 @@ const { dealRoomChannel } = require('./dealRoomChannel');
 
 let ioInstance = null;
 
+const userChannel = (userId) => `user:${userId}`;
+
 const authenticateSocket = (socket, next) => {
     try {
         // The access token is an httpOnly cookie now — the client can't read it to put
@@ -58,6 +60,8 @@ const initSockets = (io) => {
     io.use(authenticateSocket);
 
     io.on('connection', (socket) => {
+        // Personal room so notifications reach every open tab of the user, regardless of deal room.
+        socket.join(userChannel(socket.userId));
         registerChatHandlers(io, socket);
         registerDealRoomStageHandlers(io, socket);
         registerOfferHandlers(io, socket);
@@ -73,4 +77,12 @@ const emitToDealRoom = (dealRoomId, event, payload) => {
     ioInstance.to(dealRoomChannel(dealRoomId)).emit(event, payload);
 };
 
-module.exports = { initSockets, emitToDealRoom };
+const emitToUser = (userId, event, payload) => {
+    if (!ioInstance) {
+        errorLogger.error(new Error('emitToUser called before sockets were initialized'));
+        return;
+    }
+    ioInstance.to(userChannel(userId)).emit(event, payload);
+};
+
+module.exports = { initSockets, emitToDealRoom, emitToUser };

@@ -27,6 +27,7 @@ const { errorLogger } = require('../configs/logger');
 const dealRoomOfferRepository = require('../repositories/dealRoomOfferRepository');
 const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
+const notificationEvents = require('./notificationEvents');
 const { checkDealRoomWriteRestriction } = require('./dealRoomWriteGate');
 const ServiceResponse = require('../utils/ServiceResponse');
 const {
@@ -257,6 +258,7 @@ const sendOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
         }
 
         await transaction.commit();
+        notificationEvents.offerSent({ offer, actorUserId: userId, actorCompanyId: participants.investor.companyId });
         return ServiceResponse.success({ data: offer, message: DEAL_ROOM_OFFER_MESSAGES.SEND_SUCCESS, statusCode: 200 });
     } catch (err) {
         await transaction.rollback();
@@ -311,6 +313,7 @@ const respondOffer = async ({ dealRoomId, offerId, decision, userId }) => {
         });
 
         await transaction.commit();
+        notificationEvents.offerResponded({ offer, decision, actorUserId: userId, actorCompanyId: offer.recipient_company_id });
         return ServiceResponse.success({ data: updated, message: DEAL_ROOM_OFFER_MESSAGES.RESPOND_SUCCESS, statusCode: 200 });
     } catch (err) {
         await transaction.rollback();
@@ -389,6 +392,7 @@ const counterOffer = async ({ dealRoomId, offerId, userId, ...formFields }) => {
         }, { transaction });
 
         await transaction.commit();
+        notificationEvents.offerCountered({ offer: counter, actorUserId: userId, actorCompanyId: parentOffer.recipient_company_id });
         return ServiceResponse.success({ data: counter, message: DEAL_ROOM_OFFER_MESSAGES.COUNTER_SUCCESS, statusCode: 201 });
     } catch (err) {
         await transaction.rollback();
