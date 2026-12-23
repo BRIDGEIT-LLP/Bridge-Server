@@ -4,6 +4,7 @@ const { isValueAllowedForSurepass } = require('../utils/surepassAllowlist');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { AADHAAR_MESSAGES } = require('../utils/constant');
+const { maskId } = require('../utils/maskPii');
 
 /**
  * PLACEHOLDER — endpoint path, request and response shape are not yet confirmed
@@ -39,7 +40,7 @@ const verifyAadhaarSurepass = async (aadhaarNumber) => {
 
         const body = response.data;
         if (!body?.success) {
-            errorLogger.error(`SurePass rejected Aadhaar ${aadhaarNumber}: ${body?.message}`);
+            errorLogger.error(`SurePass rejected Aadhaar ${maskId(aadhaarNumber)}: ${body?.message}`);
             return ServiceResponse.success({
                 message: AADHAAR_MESSAGES.VERIFY_FAILED,
                 data: { verified: false, realOutcome: 'rejected', verificationDetails: body }
@@ -58,7 +59,7 @@ const verifyAadhaarSurepass = async (aadhaarNumber) => {
         });
     } catch (error) {
         const httpStatus = error.response?.status;
-        errorLogger.error(`SurePass Aadhaar verification failed for ${aadhaarNumber} (status ${httpStatus}): ${error.message}`);
+        errorLogger.error(`SurePass Aadhaar verification failed for ${maskId(aadhaarNumber)} (status ${httpStatus}): ${error.message}`);
         return ServiceResponse.success({
             message: AADHAAR_MESSAGES.VERIFICATION_SERVICE_ERROR,
             data: { verified: false, realOutcome: 'unknown', verificationDetails: null }
