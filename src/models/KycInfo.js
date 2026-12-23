@@ -99,7 +99,7 @@ module.exports = (sequelize) => {
         },
 
         // Third-party (SurePass) verification result for this document's number — set by
-        // aadhaarVerificationService / panVerificationService. Values are VERIFICATION_STATUS
+        // panVerificationService (Aadhaar verification is switched off for now). Values are VERIFICATION_STATUS
         // ('not_needed' | 'waiting' | 'passed' | 'failed' | 'check'), same convention as
         // company.gst_verification_status / mca_verification_status. Stays 'waiting' for a
         // number that isn't on the relevant ALLOWED_*_NO allowlist yet (see .env) or for
