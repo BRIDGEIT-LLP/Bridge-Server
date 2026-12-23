@@ -281,9 +281,14 @@ const buildKycRecords = async ({ userId, companyId, roleId, roleCode, payload, d
             // stays at its 'waiting' default, same as before this feature existed.
             const aadhaarVerifyRes = await aadhaarVerificationService.maybeVerifyAadhaar(number);
             if (aadhaarVerifyRes) {
+                // 'rejected' (genuinely not a UIDAI-issued Aadhaar) is a confirmed failure, same
+                // as PAN/GST/CIN's realOutcome handling — only 'unknown' (SurePass down/error)
+                // is an admin CHECK, not every non-pass outcome.
                 verificationStatus = aadhaarVerifyRes.data.realOutcome === 'passed'
                     ? VERIFICATION_STATUS.PASSED
-                    : VERIFICATION_STATUS.CHECK;
+                    : aadhaarVerifyRes.data.realOutcome === 'rejected'
+                        ? VERIFICATION_STATUS.FAILED
+                        : VERIFICATION_STATUS.CHECK;
                 verificationDetails = aadhaarVerifyRes.data.verificationDetails;
             }
         } else if (type === 'PAN') {

@@ -160,12 +160,13 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
             const registeredName = panVerifyRes.data.realOutcome === 'passed' ? panVerifyRes.data.registeredName : null;
             const user = await userRepository.getUserById(userId);
             const declaredName = user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null;
-            const mcaRegisteredName = cinPatch?.mca_registered_name ?? company.mca_registered_name;
-            // App Design S03 (vs. declared name) and S49 (vs. MCA-registered name) —
-            // see buildNameMatch's doc comment.
+            // PAN belongs to an individual, so it's only checked against their declared
+            // name (FRD §4.8 cross-references the *company* name against GST/MCA records
+            // separately, via companyNameMatch below — a PAN holder's personal name will
+            // essentially never equal the MCA-registered company name, so comparing against
+            // it here would flag almost every legitimate startup/investor PAN as a mismatch).
             const nameMatch = buildNameMatch(registeredName, [
-                { label: 'your declared name', value: declaredName },
-                { label: 'the MCA-registered company name', value: mcaRegisteredName }
+                { label: 'your declared name', value: declaredName }
             ]);
 
             panPatch = {
