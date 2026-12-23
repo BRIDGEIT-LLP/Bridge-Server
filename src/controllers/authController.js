@@ -201,10 +201,14 @@ const companyRegistration = async (req, res, next) => {
 //  POST /api/v1/auth/verify-gst
 // Called by the frontend as soon as the user finishes typing a GSTIN (on field blur),
 // ahead of the full registration submit, so it can show a live ✓ Verified / error toast.
+// Same dev-phase allowlist gate as businessCheckService.js — calling verifyGstSurepass
+// directly here would bill SurePass's paid production endpoint for every blur event
+// regardless of ALLOWED_GST_NO, and would forward its hardcoded-fallback "verified"
+// result to the client on a real SurePass failure.
 const verifyGst = async (req, res) => {
     try {
         const { gstin } = req.body;
-        const gstVerifyRes = await gstVerificationService.verifyGstSurepass(gstin);
+        const gstVerifyRes = (await gstVerificationService.maybeVerifyGstSurepass(gstin)) || await gstVerificationService.verifyGst(gstin);
         if (!gstVerifyRes.success) {
             return HttpResponse.error(res, {
                 message: gstVerifyRes.message || GST_MESSAGES.VERIFY_FAILED,
