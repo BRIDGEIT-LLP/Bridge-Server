@@ -8,9 +8,10 @@ const subscriptionService = require('./subscriptionService');
 const emailBlockService = require('./emailBlockService');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { KYC_MESSAGES, ENCRYPT_DECRYPT_MESSAGES, KYC_STATUS, KYC_DOC_TYPES, KYC_REQUIRED_DOCS, KYC_COMPANY_NUMBER_FIELD, KYC_DOC_SPECS, KYC_DOC_LABEL_OVERRIDES, TRIAL_CONFIG_LOOKUP_KEYS, USER_LIMIT_DEFAULTS, BLOCK_REASONS, EMAIL_BLOCK_MESSAGES, REDIRECT_ROUTES } = require('../utils/constant');
+const { KYC_MESSAGES, ENCRYPT_DECRYPT_MESSAGES, KYC_STATUS, KYC_DOC_TYPES, KYC_REQUIRED_DOCS, KYC_COMPANY_NUMBER_FIELD, KYC_DOC_SPECS, KYC_DOC_LABEL_OVERRIDES, TRIAL_CONFIG_LOOKUP_KEYS, USER_LIMIT_DEFAULTS, BLOCK_REASONS, EMAIL_BLOCK_MESSAGES, REDIRECT_ROUTES, VERIFICATION_STATUS } = require('../utils/constant');
 const { encrypt, decrypt } = require("../utils/encryption");
 const { PAN_PATTERN } = require('../validations/businessCheckValidation');
+const aadhaarVerificationService = require('./aadhaarVerificationService');
 
 const AADHAAR_PATTERN = /^[0-9]{12}$/;
 // Roles we do not know keep the original identity-document pair.
@@ -269,9 +270,21 @@ const buildKycRecords = async ({ userId, companyId, roleId, roleCode, payload, d
         }
 
         let number = typeof doc.number === 'string' ? doc.number.trim() : '';
+        let verificationStatus = null;
+        let verificationDetails = null;
         if (type === 'AADHAAR') {
             if (!AADHAAR_PATTERN.test(number)) {
                 return ServiceResponse.error({ message: KYC_MESSAGES.NUMBER_INVALID(type), statusCode: 400 });
+            }
+            // Best-effort and non-blocking — see aadhaarVerificationService. null means this
+            // number isn't on the ALLOWED_AADHAAR_NO allowlist yet, so verification_status
+            // stays at its 'waiting' default, same as before this feature existed.
+            const aadhaarVerifyRes = await aadhaarVerificationService.maybeVerifyAadhaar(number);
+            if (aadhaarVerifyRes) {
+                verificationStatus = aadhaarVerifyRes.data.realOutcome === 'passed'
+                    ? VERIFICATION_STATUS.PASSED
+                    : VERIFICATION_STATUS.CHECK;
+                verificationDetails = aadhaarVerifyRes.data.verificationDetails;
             }
         } else if (type === 'PAN') {
             number = number.toUpperCase();
@@ -312,6 +325,9 @@ const buildKycRecords = async ({ userId, companyId, roleId, roleCode, payload, d
         if (number) {
             const { encryptedData, iv, authTag } = encrypt(number);
             Object.assign(record, { document_number: encryptedData, document_number_iv: iv, document_number_auth_tag: authTag });
+        }
+        if (verificationStatus) {
+            Object.assign(record, { verification_status: verificationStatus, verification_details: verificationDetails });
         }
         if (hasFile(doc.back)) {
             Object.assign(record, {
