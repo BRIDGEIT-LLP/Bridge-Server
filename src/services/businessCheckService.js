@@ -182,6 +182,17 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
                 verification_details: panVerifyRes.data.verificationDetails,
                 ...(nameMatch.status ? { name_match_status: nameMatch.status, name_match_note: nameMatch.note } : {})
             };
+        } else if (existingPanNumber !== null && existingPanNumber !== pan) {
+            // The PAN changed to a value that isn't on the dev-phase allowlist, so it was never
+            // actually checked — any verification result already on the record belongs to the
+            // previous number and must not be left looking like it applies to this one.
+            panPatch = {
+                verification_status: VERIFICATION_STATUS.WAITING,
+                registered_name: null,
+                verification_details: null,
+                name_match_status: VERIFICATION_STATUS.WAITING,
+                name_match_note: null
+            };
         }
     }
 

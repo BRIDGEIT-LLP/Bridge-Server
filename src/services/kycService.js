@@ -279,7 +279,11 @@ const buildKycRecords = async ({ userId, companyId, roleId, roleCode, payload, d
             // Best-effort and non-blocking — see aadhaarVerificationService. null means this
             // number isn't on the ALLOWED_AADHAAR_NO allowlist yet, so verification_status
             // stays at its 'waiting' default, same as before this feature existed.
-            const aadhaarVerifyRes = await aadhaarVerificationService.maybeVerifyAadhaar(number);
+            const existingAadhaar = await kycInfoRepository.findKycRecord({ userId, companyId, roleId, documentType: 'AADHAAR' });
+            const existingAadhaarNumber = existingAadhaar?.document_number && existingAadhaar.document_number_iv && existingAadhaar.document_number_auth_tag
+                ? decrypt(existingAadhaar.document_number, existingAadhaar.document_number_iv, existingAadhaar.document_number_auth_tag)
+                : null;
+            const aadhaarVerifyRes = existingAadhaarNumber === number ? null : await aadhaarVerificationService.maybeVerifyAadhaar(number);
             if (aadhaarVerifyRes) {
                 // 'rejected' (genuinely not a UIDAI-issued Aadhaar) is a confirmed failure, same
                 // as PAN/GST/CIN's realOutcome handling — only 'unknown' (SurePass down/error)
@@ -290,6 +294,12 @@ const buildKycRecords = async ({ userId, companyId, roleId, roleCode, payload, d
                         ? VERIFICATION_STATUS.FAILED
                         : VERIFICATION_STATUS.CHECK;
                 verificationDetails = aadhaarVerifyRes.data.verificationDetails;
+            } else if (existingAadhaarNumber !== null && existingAadhaarNumber !== number) {
+                // The number changed to one that isn't on the allowlist, so it was never actually
+                // checked — any verification result already on the record belongs to the previous
+                // number and must not be left looking like it applies to this one.
+                verificationStatus = VERIFICATION_STATUS.WAITING;
+                verificationDetails = null;
             }
         } else if (type === 'PAN') {
             number = number.toUpperCase();
