@@ -215,8 +215,17 @@ const verifyGst = async (req, res) => {
                 statusCode: gstVerifyRes.statusCode || 400
             });
         }
+        // On a genuine failure (sandbox/SurePass down, timeout, rejected) both verifyGst and
+        // verifyGstSurepass still resolve `success` so registration is never blocked by a vendor
+        // outage — but their fallback data is a fixed fixture, not this GSTIN's real registered
+        // name/status. Drop those fields rather than let the client display fabricated GST
+        // details as if they were real (same realOutcome-gated treatment businessCheckService
+        // already applies before persisting anything).
+        const data = gstVerifyRes.data?.realOutcome === 'passed'
+            ? gstVerifyRes.data
+            : { ...gstVerifyRes.data, legalName: null, tradeName: null, status: null, pan: null, businessNature: null, stateName: null, registrationDate: null };
         return HttpResponse.success(res, {
-            data: gstVerifyRes.data,
+            data,
             message: gstVerifyRes.message || GST_MESSAGES.VERIFY_SUCCESS,
             statusCode: 200
         });
