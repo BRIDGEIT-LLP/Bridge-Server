@@ -1130,8 +1130,7 @@ const REDIS_BASE_KEYS = {
     CONFIG_TRIAL_CONFIG: 'config:trial_config',
     SUSPENDED_USERS_HASH: 'suspended_users',
     SUSPENDED_ADMINS_HASH: 'suspended_admins',
-    SANDBOX_GST_TOKEN: 'sandbox_gst:access_token',
-    SANDBOX_MCA_TOKEN: 'sandbox_mca:access_token'
+    SANDBOX_GST_TOKEN: 'sandbox_gst:access_token'
 };
 
 module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAGES, ROLE_FIELD_METADATA_MESSAGES,

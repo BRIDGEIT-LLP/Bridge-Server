@@ -240,8 +240,8 @@ const verifyGst = async (req, res) => {
 };
 
 //  POST /api/v1/auth/verify-cin
-// Mirrors verifyGst above. Currently backed by a fixed mock response pending a
-// real CIN verification API (see cinVerificationService.js).
+// Mirrors verifyGst above. CIN verification is switched off for now (no confirmed
+// production API access yet) — see cinVerificationService.js.
 const verifyCin = async (req, res) => {
     try {
         const { cin } = req.body;
