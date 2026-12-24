@@ -128,8 +128,11 @@ module.exports = (sequelize) => {
             allowNull: true,
             defaultValue: 'waiting'
         },
+        // TEXT, not STRING: the note embeds up to two full names plus template wording, which
+        // can exceed STRING's 255-char limit and otherwise error the save for a legitimately
+        // long company/legal name.
         name_match_note: {
-            type: DataTypes.STRING,
+            type: DataTypes.TEXT,
             allowNull: true
         },
 
