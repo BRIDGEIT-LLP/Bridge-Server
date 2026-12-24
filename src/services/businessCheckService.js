@@ -154,9 +154,17 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
         // above apply — without it, every draft save/Continue click re-bills the paid
         // SurePass PAN call even when the PAN hasn't changed since it was last verified.
         const existingPanRecord = await kycInfoRepository.findKycRecord({ userId, companyId, roleId, documentType: 'PAN' });
-        const existingPanNumber = existingPanRecord?.document_number && existingPanRecord.document_number_iv && existingPanRecord.document_number_auth_tag
-            ? decrypt(existingPanRecord.document_number, existingPanRecord.document_number_iv, existingPanRecord.document_number_auth_tag)
-            : null;
+        let existingPanNumber = null;
+        if (existingPanRecord?.document_number && existingPanRecord.document_number_iv && existingPanRecord.document_number_auth_tag) {
+            try {
+                existingPanNumber = decrypt(existingPanRecord.document_number, existingPanRecord.document_number_iv, existingPanRecord.document_number_auth_tag);
+            } catch (error) {
+                // Corrupt/rotated-key record — never let this throw out of the service (same
+                // "don't block on the unexpected" rule every other branch here follows).
+                // Treated as "no existing PAN on file", so verification just runs again below.
+                errorLogger.error(error);
+            }
+        }
         const panVerifyRes = existingPanNumber === pan ? null : await panVerificationService.maybeVerifyPan(pan);
         if (panVerifyRes) {
             if (!panVerifyRes.success) {
