@@ -16,12 +16,13 @@ const isFilled = (v) => typeof v === 'string' && v.trim() !== '';
 
 // Maps a verification service's honest `realOutcome` (see gstVerificationService /
 // cinVerificationService) to the Verification queue's status. `verified` on that
-// response is always true, even on the hardcoded fallback used to keep registration
-// unblocked during sandbox flakiness — `realOutcome` is what actually distinguishes
-// a genuine pass from a rejection or an unanswered check. 'rejected' only ever comes
-// from GST (sandbox explicitly said not compliant); CIN's lookup has no such response
-// shape, so it is only ever 'passed' or 'unknown'. An unrecognized/missing outcome
-// falls back to CHECK rather than silently passing.
+// response is always true, even when `realOutcome` isn't 'passed' (e.g. GST's sandbox
+// fallback, or CIN's verification-switched-off stub) — kept that way so registration is
+// never blocked — `realOutcome` is what actually distinguishes a genuine pass from a
+// rejection or an unanswered check. 'rejected' only ever comes from GST (sandbox
+// explicitly said not compliant); CIN is always 'unknown' for now since its real
+// verification is switched off. An unrecognized/missing outcome falls back to CHECK
+// rather than silently passing.
 const REAL_OUTCOME_TO_STATUS = {
     passed: VERIFICATION_STATUS.PASSED,
     rejected: VERIFICATION_STATUS.FAILED,
