@@ -322,7 +322,13 @@ const getBusinessCheck = async ({ userId, companyId, roleId, role }) => {
         panNameMatchStatus = kyc.name_match_status ?? null;
         panNameMatchNote = kyc.name_match_note ?? null;
         if (kyc.document_number && kyc.document_number_iv && kyc.document_number_auth_tag) {
-            panNumber = decrypt(kyc.document_number, kyc.document_number_iv, kyc.document_number_auth_tag);
+            try {
+                panNumber = decrypt(kyc.document_number, kyc.document_number_iv, kyc.document_number_auth_tag);
+            } catch (error) {
+                // Corrupt/rotated-key record — don't fail the whole prefill (GST/CIN data is
+                // still valid) over one unreadable PAN. Same handling as the save-path guard.
+                errorLogger.error(error);
+            }
         }
     }
 
