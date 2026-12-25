@@ -200,9 +200,15 @@ const GST_SUREPASS_RESULT_CACHE_TTL_SECONDS = 300;
  * allowlist. Returns null (no-op) for a GSTIN not on the list, so the caller falls back to
  * the existing sandbox.co.in-based verifyGst, completely unchanged.
  *
- * Caches a real SurePass result in Redis for GST_SUREPASS_RESULT_CACHE_TTL_SECONDS: the
- * frontend always calls this endpoint once live on blur and then again via saveBusinessCheck
- * moments later for the same GSTIN, and without this cache both calls bill the paid vendor.
+ * Caches a genuine (`realOutcome: 'passed'`) SurePass result in Redis for
+ * GST_SUREPASS_RESULT_CACHE_TTL_SECONDS: the frontend always calls this endpoint once live on
+ * blur and then again via saveBusinessCheck moments later for the same GSTIN, and without this
+ * cache both calls bill the paid vendor. A fallback outcome ('rejected'/'unknown' — SurePass
+ * down, timed out, or genuinely rejected the GSTIN) is never cached, so a transient outage on
+ * the blur call doesn't stick around to also fail the save moments later, and SurePass gets a
+ * real retry each time until it actually answers. Never throws on a Redis hiccup either — the
+ * same "never block on the unexpected" rule every other branch in this file follows — it just
+ * falls through to a real (uncached) SurePass call.
  *
  * TEMP (dev phase only): once every GSTIN is to go through SurePass, delete
  * the isValueAllowedForSurepass check below and call verifyGstSurepass
@@ -214,13 +220,23 @@ const maybeVerifyGstSurepass = async (gstin) => {
     }
 
     const cacheKey = `gst_surepass_result:${gstin.toUpperCase()}`;
-    const cached = await redis.get(cacheKey);
-    if (cached) {
-        return JSON.parse(cached);
+    try {
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+            return JSON.parse(cached);
+        }
+    } catch (error) {
+        errorLogger.error(error);
     }
 
     const result = await verifyGstSurepass(gstin);
-    await redis.set(cacheKey, JSON.stringify(result), 'EX', GST_SUREPASS_RESULT_CACHE_TTL_SECONDS);
+    if (result.data?.realOutcome === 'passed') {
+        try {
+            await redis.set(cacheKey, JSON.stringify(result), 'EX', GST_SUREPASS_RESULT_CACHE_TTL_SECONDS);
+        } catch (error) {
+            errorLogger.error(error);
+        }
+    }
     return result;
 };
 
