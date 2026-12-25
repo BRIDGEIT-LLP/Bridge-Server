@@ -21,11 +21,20 @@ const normalizeName = (name) => (name || '').toUpperCase().replace(/[^A-Z\s]/g, 
 const buildNameMatch = (subjectName, candidates) => {
     if (!isFilled(subjectName)) return { status: null, note: null };
 
-    const applicable = candidates.filter((c) => isFilled(c.value));
+    // normalizeName keeps only A-Z/whitespace, so a non-Latin-script name (or one that's only
+    // digits/punctuation) strips down to "". Without this guard, two completely different names
+    // that both happen to strip to "" would compare equal and falsely report a "passed" match —
+    // worse than a false mismatch, since it's a silent false clear on the FRD §4.8 cross-check.
+    const normalizedSubject = normalizeName(subjectName);
+    if (!normalizedSubject) return { status: null, note: null };
+
+    const applicable = candidates
+        .filter((c) => isFilled(c.value))
+        .map((c) => ({ ...c, normalized: normalizeName(c.value) }))
+        .filter((c) => c.normalized);
     if (applicable.length === 0) return { status: null, note: null };
 
-    const normalizedSubject = normalizeName(subjectName);
-    const mismatches = applicable.filter((c) => normalizeName(c.value) !== normalizedSubject);
+    const mismatches = applicable.filter((c) => c.normalized !== normalizedSubject);
     if (mismatches.length === 0) {
         return { status: VERIFICATION_STATUS.PASSED, note: null };
     }
