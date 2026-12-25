@@ -8,6 +8,7 @@ const ServiceResponse = require('../utils/ServiceResponse.js');
 const { errorLogger } = require('../configs/logger.js');
 const { GST_MESSAGES, REDIS_BASE_KEYS } = require('../utils/constant.js');
 const hardcodedGstResponse = require('../utils/gst-api-response.json');
+const { maskId } = require('../utils/maskPii.js');
 
 const TOKEN_EXPIRY_BUFFER_SECONDS = 300; // refresh this many seconds before the token actually expires
 const TOKEN_FALLBACK_TTL_SECONDS = 3300; // used only if the token has no readable exp claim
@@ -132,8 +133,8 @@ const verifyGst = async (gstin, { allowRetry = true } = {}) => {
         // Any other error from the sandbox call (this GSTIN rejected, network/5xx,
         // auth failure after retry, etc.) — fall back to the fixed reference
         // response rather than blocking the registration flow.
-        errorLogger.error(`GST verification failed for ${gstin}, falling back to hardcoded response: ${error.message}`);
-        console.error(`GST verification failed for ${gstin}:`, error.message);
+        errorLogger.error(`GST verification failed for ${maskId(gstin)}, falling back to hardcoded response: ${error.message}`);
+        console.error(`GST verification failed for ${maskId(gstin)}:`, error.message);
         return buildHardcodedGstResult('unknown');
     }
 };
@@ -158,7 +159,7 @@ const verifyGstSurepass = async (gstin) => {
 
         const body = response.data;
         if (!body?.success) {
-            errorLogger.error(`SurePass rejected GSTIN ${gstin}, falling back to hardcoded response: ${body?.message}`);
+            errorLogger.error(`SurePass rejected GSTIN ${maskId(gstin)}, falling back to hardcoded response: ${body?.message}`);
             return buildHardcodedGstResult('rejected');
         }
 
@@ -182,16 +183,26 @@ const verifyGstSurepass = async (gstin) => {
         });
     } catch (error) {
         const httpStatus = error.response?.status;
-        errorLogger.error(`SurePass GST verification failed for ${gstin} (status ${httpStatus}), falling back to hardcoded response: ${error.message}`);
+        errorLogger.error(`SurePass GST verification failed for ${maskId(gstin)} (status ${httpStatus}), falling back to hardcoded response: ${error.message}`);
         return buildHardcodedGstResult('unknown');
     }
 };
 
+// How long a SurePass GST result is cached per GSTIN (see maybeVerifyGstSurepass below).
+// Covers the normal registration flow — the frontend's live blur check on /auth/verify-gst,
+// followed shortly after by saveBusinessCheck's own first-time verification of the same
+// GSTIN — without masking a genuinely stale result for long.
+const GST_SUREPASS_RESULT_CACHE_TTL_SECONDS = 300;
+
 /**
- * Entry point used by businessCheckService.saveBusinessCheck — gates the real
- * SurePass call behind the dev-phase ALLOWED_GST_NO allowlist. Returns null
- * (no-op) for a GSTIN not on the list, so the caller falls back to the
- * existing sandbox.co.in-based verifyGst, completely unchanged.
+ * Entry point used by businessCheckService.saveBusinessCheck (and authController.verifyGst's
+ * live blur check) — gates the real SurePass call behind the dev-phase ALLOWED_GST_NO
+ * allowlist. Returns null (no-op) for a GSTIN not on the list, so the caller falls back to
+ * the existing sandbox.co.in-based verifyGst, completely unchanged.
+ *
+ * Caches a real SurePass result in Redis for GST_SUREPASS_RESULT_CACHE_TTL_SECONDS: the
+ * frontend always calls this endpoint once live on blur and then again via saveBusinessCheck
+ * moments later for the same GSTIN, and without this cache both calls bill the paid vendor.
  *
  * TEMP (dev phase only): once every GSTIN is to go through SurePass, delete
  * the isValueAllowedForSurepass check below and call verifyGstSurepass
@@ -201,7 +212,16 @@ const maybeVerifyGstSurepass = async (gstin) => {
     if (!isValueAllowedForSurepass('ALLOWED_GST_NO', gstin)) {
         return null;
     }
-    return verifyGstSurepass(gstin);
+
+    const cacheKey = `gst_surepass_result:${gstin.toUpperCase()}`;
+    const cached = await redis.get(cacheKey);
+    if (cached) {
+        return JSON.parse(cached);
+    }
+
+    const result = await verifyGstSurepass(gstin);
+    await redis.set(cacheKey, JSON.stringify(result), 'EX', GST_SUREPASS_RESULT_CACHE_TTL_SECONDS);
+    return result;
 };
 
 module.exports = {
