@@ -721,6 +721,7 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
         if (!safeCompareSignatures(expectedSignature, razorpaySignature)) {
             await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
                 failureReason: 'Signature verification failed',
+                gatewayPaymentId: razorpayPaymentId,
                 updatedById: userId
             });
 
@@ -865,7 +866,7 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
  * findPendingByGatewayOrderId) — a no-op if the transaction already resolved
  * to success (the webhook/verify-call race won) or doesn't exist/isn't theirs.
  */
-const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, attempted }) => {
+const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, attempted, razorpayPaymentId }) => {
     try {
         const paymentTransaction = await subscriptionPaymentTransactionRepository.findPendingByGatewayOrderId(
             razorpayOrderId,
@@ -880,7 +881,10 @@ const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, 
                 // applied, so a fast client report can't silently skip the
                 // "Payment failed" notification or grace-period escalation just
                 // because it beat the webhook to marking this transaction failed.
-                await applyPaymentFailureEscalation(paymentTransaction, reason || 'Payment failed');
+                // razorpayPaymentId comes from Checkout.js's own failure event
+                // (response.error.metadata.payment_id) — Razorpay does attach a
+                // payment id to a declined attempt, unlike a bare modal dismiss.
+                await applyPaymentFailureEscalation(paymentTransaction, reason || 'Payment failed', razorpayPaymentId);
             } else {
                 // The user closed the checkout without ever attempting a payment —
                 // nothing was actually declined, so no notification or grace-period
@@ -1240,10 +1244,14 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
  * the race to mark the transaction failed is the one that should carry these
  * effects, so a fast client report can no longer silently starve the webhook
  * (or vice versa) of the notification and grace-period escalation.
+ *
+ * `gatewayPaymentId` is optional (see markFailed) — passed through so the
+ * declined attempt's Razorpay payment id is on record, not just its order id.
  */
-const applyPaymentFailureEscalation = async (paymentTransaction, failureReason) => {
+const applyPaymentFailureEscalation = async (paymentTransaction, failureReason, gatewayPaymentId) => {
     const updatedCount = await subscriptionPaymentTransactionRepository.markFailed(paymentTransaction.id, {
         failureReason,
+        gatewayPaymentId,
         updatedById: paymentTransaction.user_id
     });
 
@@ -1303,10 +1311,10 @@ const applyPaymentFailureEscalation = async (paymentTransaction, failureReason) 
 };
 
 /** Called from Razorpay's payment.failed webhook — see applyPaymentFailureEscalation above. */
-const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason }) => {
+const markTransactionFailedFromWebhook = async ({ gatewayOrderId, failureReason, gatewayPaymentId }) => {
     const paymentTransaction = await subscriptionPaymentTransactionRepository.findByGatewayOrderId(gatewayOrderId);
     if (!paymentTransaction || paymentTransaction.status !== 'pending') return;
-    await applyPaymentFailureEscalation(paymentTransaction, failureReason);
+    await applyPaymentFailureEscalation(paymentTransaction, failureReason, gatewayPaymentId);
 };
 
 /**
@@ -1421,7 +1429,8 @@ const processRazorpayEvent = async (eventType, payload) => {
             if (!paymentEntity?.order_id) return;
             await markTransactionFailedFromWebhook({
                 gatewayOrderId: paymentEntity.order_id,
-                failureReason: paymentEntity.error_description ?? 'Payment failed'
+                failureReason: paymentEntity.error_description ?? 'Payment failed',
+                gatewayPaymentId: paymentEntity.id ?? null
             });
             return;
         }
