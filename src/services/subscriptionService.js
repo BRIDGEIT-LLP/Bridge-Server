@@ -865,6 +865,11 @@ const verifyCheckoutPayment = async ({ razorpayOrderId, razorpayPaymentId, razor
  * Idempotent and scoped to the requesting user+company (same reasoning as
  * findPendingByGatewayOrderId) — a no-op if the transaction already resolved
  * to success (the webhook/verify-call race won) or doesn't exist/isn't theirs.
+ *
+ * `razorpayPaymentId` (only meaningful with `attempted: true`) is Razorpay's
+ * own id for the declined attempt, from the client's payment.failed event —
+ * stored for support/reconciliation, never trusted for any authorization
+ * decision (see applyPaymentFailureEscalation/markFailed).
  */
 const markCheckoutFailed = async ({ razorpayOrderId, userId, companyId, reason, attempted, razorpayPaymentId }) => {
     try {
