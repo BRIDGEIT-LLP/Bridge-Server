@@ -50,6 +50,7 @@ const AADHAAR_MESSAGES = {
 };
 
 const PAN_MESSAGES = {
+    INVALID_FORMAT: 'pan must be a valid 10-character PAN (e.g. ABCDE1234F)',
     VERIFY_SUCCESS: 'PAN verified successfully',
     VERIFY_FAILED: 'PAN could not be verified. Please check the number and try again.',
     VERIFICATION_SERVICE_ERROR: 'Error encountered while verifying PAN. Please try again.'

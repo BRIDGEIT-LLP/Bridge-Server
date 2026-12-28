@@ -14,7 +14,7 @@ jest.mock('../../repositories/kycInfoRepository', () => ({
     createKycRecord: jest.fn(),
     updateKycRecord: jest.fn()
 }));
-jest.mock('../../services/cinVerificationService', () => ({ verifyCin: jest.fn() }));
+jest.mock('../../services/cinVerificationService', () => ({ verifyCin: jest.fn(), maybeVerifyCinSurepass: jest.fn(() => Promise.resolve(null)) }));
 jest.mock('../../services/gstVerificationService', () => ({ verifyGst: jest.fn(), maybeVerifyGstSurepass: jest.fn(() => Promise.resolve(null)) }));
 jest.mock('../../configs/logger', () => ({ errorLogger: { error: jest.fn() } }));
 jest.mock('../../utils/encryption', () => ({

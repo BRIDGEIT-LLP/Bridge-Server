@@ -1,5 +1,5 @@
 'use strict';
-const { surepassProductionClient } = require('../configs/surepass');
+const { surepassSandboxClient } = require('../configs/surepass');
 const { isValueAllowedForSurepass } = require('../utils/surepassAllowlist');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -7,36 +7,46 @@ const { PAN_MESSAGES } = require('../utils/constant');
 const { maskId } = require('../utils/maskPii');
 
 /**
- * Found via internet reference material (not SurePass's own docs/support), so
- * treat the endpoint path and response field names as a best guess until a
- * real call against it is confirmed to actually work.
- *   API: "PAN With Details V2"
- *   POST /api/v1/pan/pan-with-details-v2   { "id_number": "ABCDE1234F" }
- *   -> { data: { full_name, dob, gender, status: "valid" }, success: true, ... }
+ * "PAN Advanced V3" — confirmed against SurePass's own docs and live sandbox calls
+ * (2026-12-29). We only have access to this product, not the lighter "PAN Basic"
+ * one (no name/dob match) — a scope-upgrade request is pending with SurePass.
+ *   POST /pan/pan-adv-v3   { id_number, name, dob }
+ *   -> { data: { name, pan_status, name_status, dob_status, aadhaar_seeding_status }, success, ... }
  *
- * Path is relative to SUREPASS_API_BASE_URL, which already ends in /api/v1 —
- * do not repeat that prefix here (confirmed by testing: with it repeated the
- * request 404s before even reaching SurePass's own auth/routing logic).
+ * `dob` is a required field SurePass hard-validates (missing/empty/null all 400)
+ * — the app has no DOB input anywhere yet, so PAN_ADVANCED_DOB_TEMP below is a
+ * fixed placeholder for every user until a real DOB field exists. This makes
+ * `dob_status` meaningless (it's never really this user's DOB) — never surfaced,
+ * only `name`/`pan_status` are used for our own name-match/validity decision.
+ *
+ * Path is relative to SUREPASS_API_SANDBOX_URL, which already ends in /api/v1 —
+ * do not repeat that prefix here.
  */
-const PAN_VERIFICATION_ENDPOINT = '/pan/pan-with-details-v2';
+const PAN_VERIFICATION_ENDPOINT = '/pan/pan-adv-v3';
+const PAN_ADVANCED_DOB_TEMP = process.env.DOB;
 
 /**
  * Verifies a PAN number via SurePass and returns the registered full name for
  * the Business-check step's name-match display (App Design S03 — "PAN valid ·
  * {name} / Name matches your application").
  *
+ * `name` is the user's own declared name — required by SurePass's request schema,
+ * same placeholder-DOB caveat as above applies to any dob_status in the response.
+ *
  * Never throws — always resolves a ServiceResponse, matching every other
  * verification service in this codebase. A failure here must never block
  * KYC submission.
  */
-const verifyPanSurepass = async (panNumber) => {
+const verifyPanSurepass = async (panNumber, name) => {
     try {
-        const response = await surepassProductionClient.post(PAN_VERIFICATION_ENDPOINT, {
-            id_number: panNumber
+        const response = await surepassSandboxClient.post(PAN_VERIFICATION_ENDPOINT, {
+            id_number: panNumber,
+            name,
+            dob: PAN_ADVANCED_DOB_TEMP
         });
 
         const body = response.data;
-        if (!body?.success || body?.data?.status !== 'valid') {
+        if (!body?.success || body?.data?.pan_status !== 'EXISTING AND VALID') {
             errorLogger.error(`SurePass rejected PAN ${maskId(panNumber)}: ${body?.message}`);
             return ServiceResponse.success({
                 message: PAN_MESSAGES.VERIFY_FAILED,
@@ -49,8 +59,9 @@ const verifyPanSurepass = async (panNumber) => {
             data: {
                 verified: true,
                 realOutcome: 'passed',
-                registeredName: body.data.full_name || null,
-                // Full raw `data` object from SurePass, for admin/debugging reference.
+                registeredName: body.data.name || null,
+                // Full raw `data` object from SurePass (includes name_status/dob_status/
+                // aadhaar_seeding_status), for admin/debugging reference.
                 verificationDetails: body.data
             }
         });
@@ -74,11 +85,11 @@ const verifyPanSurepass = async (panNumber) => {
  * isValueAllowedForSurepass check below and call verifyPanSurepass directly —
  * no other change needed, same as planned for Aadhaar.
  */
-const maybeVerifyPan = async (panNumber) => {
+const maybeVerifyPan = async (panNumber, name) => {
     if (!isValueAllowedForSurepass('ALLOWED_PAN_NO', panNumber)) {
         return null;
     }
-    return verifyPanSurepass(panNumber);
+    return verifyPanSurepass(panNumber, name);
 };
 
 module.exports = { verifyPanSurepass, maybeVerifyPan };

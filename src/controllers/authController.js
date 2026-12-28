@@ -7,9 +7,10 @@ const tokenService = require('../services/tokenService');
 const emailBlockService = require('../services/emailBlockService');
 const gstVerificationService = require('../services/gstVerificationService');
 const cinVerificationService = require('../services/cinVerificationService');
+const panVerificationService = require('../services/panVerificationService');
 const userRepository = require('../repositories/userRepository');
 const companyRepository = require('../repositories/companyRepository');
-const { OTP_MESSAGES, OTP_PURPOSE, AUTH_MESSAGES, CHANNEL_TYPE, REGISTRATION_MESSAGES, USER_MESSAGES, LOGIN_MESSAGES, REDIRECT_ROUTES, TOKEN_TYPES, USER_TYPES, KYC_STATUS, ROLE_SWITCH_MESSAGES, GST_MESSAGES, CIN_MESSAGES, EMAIL_BLOCK_MESSAGES, BLOCK_REASONS, DRAFT_STEP_ROUTES, EMAIL_TEMPLATE_KEYS } = require('../utils/constant');
+const { OTP_MESSAGES, OTP_PURPOSE, AUTH_MESSAGES, CHANNEL_TYPE, REGISTRATION_MESSAGES, USER_MESSAGES, LOGIN_MESSAGES, REDIRECT_ROUTES, TOKEN_TYPES, USER_TYPES, KYC_STATUS, ROLE_SWITCH_MESSAGES, GST_MESSAGES, CIN_MESSAGES, PAN_MESSAGES, EMAIL_BLOCK_MESSAGES, BLOCK_REASONS, DRAFT_STEP_ROUTES, EMAIL_TEMPLATE_KEYS } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 const { maskPhone, maskEmail } = require('../utils/Helper');
 const { COOKIE_NAMES, cookieOptions, clearCookieOptions } = require('../utils/token');
@@ -240,12 +241,12 @@ const verifyGst = async (req, res) => {
 };
 
 //  POST /api/v1/auth/verify-cin
-// Mirrors verifyGst above. CIN verification is switched off for now (no confirmed
-// production API access yet) — see cinVerificationService.js.
+// Mirrors verifyGst above — same dev-phase allowlist gate as businessCheckService.js
+// (see cinVerificationService.maybeVerifyCinSurepass).
 const verifyCin = async (req, res) => {
     try {
         const { cin } = req.body;
-        const cinVerifyRes = await cinVerificationService.verifyCin(cin);
+        const cinVerifyRes = (await cinVerificationService.maybeVerifyCinSurepass(cin)) || await cinVerificationService.verifyCin(cin);
         if (!cinVerifyRes.success) {
             return HttpResponse.error(res, {
                 message: cinVerifyRes.message || CIN_MESSAGES.VERIFY_FAILED,
@@ -267,6 +268,46 @@ const verifyCin = async (req, res) => {
     }
 };
 
+//  POST /api/v1/auth/verify-pan
+// Mirrors verifyGst/verifyCin above (App Design S03 — PAN is checked live with an inline
+// result, same as CIN/GSTIN). Same dev-phase allowlist gate as businessCheckService.js (see
+// panVerificationService.maybeVerifyPan). A PAN not on the allowlist never reaches SurePass —
+// it's reported back as format-valid and pending review, same state saveBusinessCheck already
+// leaves it in, so this never blocks registration for anyone outside the allowlist.
+const verifyPan = async (req, res) => {
+    try {
+        const { pan } = req.body;
+        const user = await userRepository.getUserById(req.userId);
+        const declaredName = user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null;
+
+        const panVerifyRes = await panVerificationService.maybeVerifyPan(pan, declaredName);
+        if (!panVerifyRes) {
+            return HttpResponse.success(res, {
+                data: { verified: true, realOutcome: 'waiting', registeredName: null },
+                message: 'PAN format is valid. It will be verified during review.',
+                statusCode: 200
+            });
+        }
+        if (!panVerifyRes.success) {
+            return HttpResponse.error(res, {
+                message: panVerifyRes.message || PAN_MESSAGES.VERIFY_FAILED,
+                statusCode: panVerifyRes.statusCode || 400
+            });
+        }
+        return HttpResponse.success(res, {
+            data: panVerifyRes.data,
+            message: panVerifyRes.message || PAN_MESSAGES.VERIFY_SUCCESS,
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        console.error(error);
+        return HttpResponse.error(res, {
+            message: PAN_MESSAGES.VERIFICATION_SERVICE_ERROR,
+            statusCode: 500
+        });
+    }
+};
 
 //  POST /api/v1/auth/verify-otp
 const verifyOtp = async (req, res, next) => {
@@ -1189,6 +1230,7 @@ module.exports = {
     companyRegistration,
     verifyGst,
     verifyCin,
+    verifyPan,
     verifyOtp,
     resendOtp,
     updateContact,

@@ -7,6 +7,7 @@ const {
     companyRegistrationSchema,
     verifyGstSchema,
     verifyCinSchema,
+    verifyPanSchema,
     verifyOtpSchema,
     resendOtpSchema,
     updateContactSchema,
@@ -36,6 +37,11 @@ router.post('/verify-gst', authMiddleware, authorize(PERMISSIONS.FILE.SAVE_KYC_I
 
 // Route for checking a CIN — mirrors /verify-gst above, same reasoning.
 router.post('/verify-cin', authMiddleware, authorize(PERMISSIONS.FILE.SAVE_KYC_INFO), validate(verifyCinSchema), authController.verifyCin);
+
+// Route for checking a PAN — mirrors /verify-gst above (App Design S03: PAN is checked live
+// with an inline result, same as CIN/GSTIN). Needs the caller's own name (SurePass's PAN
+// Advanced request requires it), so authMiddleware isn't just cost-free here — it's required.
+router.post('/verify-pan', authMiddleware, authorize(PERMISSIONS.FILE.SAVE_KYC_INFO), validate(verifyPanSchema), authController.verifyPan);
 
 // Route for verifying a single channel OTP
 router.post('/verify-otp', mfaMiddleware, authorize(PERMISSIONS.AUTH.VERIFY_OTP), validate(verifyOtpSchema), authController.verifyOtp);

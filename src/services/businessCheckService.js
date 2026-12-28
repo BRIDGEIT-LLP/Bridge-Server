@@ -6,6 +6,7 @@ const cinVerificationService = require('./cinVerificationService');
 const gstVerificationService = require('./gstVerificationService');
 const panVerificationService = require('./panVerificationService');
 const userRepository = require('../repositories/userRepository');
+const { isValueAllowedForSurepass } = require('../utils/surepassAllowlist');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { errorLogger } = require('../configs/logger');
 const { encrypt, decrypt } = require('../utils/encryption');
@@ -119,7 +120,7 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
                 return ServiceResponse.error({ message: CIN_MESSAGES.ALREADY_SET, statusCode: 400 });
             }
         } else {
-            const cinVerifyRes = await cinVerificationService.verifyCin(cin);
+            const cinVerifyRes = (await cinVerificationService.maybeVerifyCinSurepass(cin)) || await cinVerificationService.verifyCin(cin);
             if (!cinVerifyRes.success) {
                 return ServiceResponse.error({
                     message: cinVerifyRes.message || CIN_MESSAGES.VERIFY_FAILED,
@@ -165,7 +166,16 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
                 errorLogger.error(error);
             }
         }
-        const panVerifyRes = existingPanNumber === pan ? null : await panVerificationService.maybeVerifyPan(pan);
+        // SurePass's PAN Advanced API requires the declared name as a request input (not just
+        // for our own after-the-fact name-match) — only fetched when a real call is actually
+        // going to be made (same ALLOWED_PAN_NO gate maybeVerifyPan applies internally), so a
+        // non-allowlisted PAN doesn't pay for a needless user lookup.
+        let declaredName = null;
+        if (existingPanNumber !== pan && isValueAllowedForSurepass('ALLOWED_PAN_NO', pan)) {
+            const user = await userRepository.getUserById(userId);
+            declaredName = user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null;
+        }
+        const panVerifyRes = existingPanNumber === pan ? null : await panVerificationService.maybeVerifyPan(pan, declaredName);
         if (panVerifyRes) {
             if (!panVerifyRes.success) {
                 return ServiceResponse.error({
@@ -174,8 +184,6 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
                 });
             }
             const registeredName = panVerifyRes.data.realOutcome === 'passed' ? panVerifyRes.data.registeredName : null;
-            const user = await userRepository.getUserById(userId);
-            const declaredName = user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null;
             // PAN belongs to an individual, so it's only checked against their declared
             // name (FRD §4.8 cross-references the *company* name against GST/MCA records
             // separately, via companyNameMatch below — a PAN holder's personal name will

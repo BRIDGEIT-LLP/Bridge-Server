@@ -1,10 +1,11 @@
 // 'use strict';
 const Joi = require('joi');
-const { OTP_MESSAGES, GST_MESSAGES, CIN_MESSAGES } = require('../utils/constant');
+const { OTP_MESSAGES, GST_MESSAGES, CIN_MESSAGES, PAN_MESSAGES } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 const { DIAL_CODE_PATTERN, NATIONAL_NUMBER_PATTERN } = require('../utils/phoneValidation');
 const GSTIN_PATTERN = /^\d{2}[A-Z]{5}\d{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const CIN_PATTERN = /^[A-Z]{1}[0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
+const PAN_PATTERN = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 
 /**
  * Member password rule (registration and password reset): at least 8 characters with at least one uppercase
@@ -66,6 +67,13 @@ const verifyCinSchema = Joi.object({
     cin: Joi.string().pattern(CIN_PATTERN).required().messages({
         'string.pattern.base': CIN_MESSAGES.INVALID_FORMAT,
         'any.required': 'cin is required'
+    })
+});
+
+const verifyPanSchema = Joi.object({
+    pan: Joi.string().pattern(PAN_PATTERN).required().messages({
+        'string.pattern.base': PAN_MESSAGES.INVALID_FORMAT,
+        'any.required': 'pan is required'
     })
 });
 
@@ -203,6 +211,7 @@ module.exports = {
     companyRegistrationSchema,
     verifyGstSchema,
     verifyCinSchema,
+    verifyPanSchema,
     verifyOtpSchema,
     resendOtpSchema,
     updateContactSchema,
