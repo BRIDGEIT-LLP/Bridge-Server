@@ -27,8 +27,10 @@ router.post('/checkout/verify', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTI
 
 // POST /api/v1/subscriptions/checkout/fail — mark a still-pending checkout as failed
 // (Checkout.js reported failure, or the user closed the modal without paying)
-// Body: { razorpay_order_id, reason?, attempted? } — attempted distinguishes a genuine
-// declined payment (notifies + escalates grace-period failures) from a bare dismiss.
+// Body: { razorpay_order_id, reason?, attempted?, razorpay_payment_id? } — attempted
+// distinguishes a genuine declined payment (notifies + escalates grace-period failures)
+// from a bare dismiss; razorpay_payment_id (only meaningful with attempted: true) is
+// Razorpay's own id for the declined attempt, stored for support/reconciliation.
 router.post('/checkout/fail', authMiddleware, authorize(PERMISSIONS.SUBSCRIPTION.SELECT_PLAN), validate(markCheckoutFailedSchema), subscriptionController.markCheckoutFailed);
 
 // GET /api/v1/subscriptions/my — fetch the authenticated user's active subscription

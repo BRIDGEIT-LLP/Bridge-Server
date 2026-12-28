@@ -38,7 +38,11 @@ const markCheckoutFailedSchema = Joi.object({
     // payment.failed event) from a bare modal dismiss with no attempt made —
     // only the former should notify the user and escalate the grace-period
     // failure count (see subscriptionService.markCheckoutFailed).
-    attempted: Joi.boolean().optional()
+    attempted: Joi.boolean().optional(),
+    // Razorpay's own payment.failed JS event (response.error.metadata.payment_id)
+    // attaches a payment id to a declined attempt — optional since a bare modal
+    // dismiss (attempted: false) never had one to report.
+    razorpay_payment_id: Joi.string().trim().max(255).optional().allow('', null)
 });
 
 const validate = (schema) => (req, res, next) => {
