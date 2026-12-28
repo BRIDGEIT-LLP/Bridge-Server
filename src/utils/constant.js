@@ -402,7 +402,9 @@ const ADMIN_ACTIVITY_ACTIONS = {
     DELETED: 'DELETED',
     SUSPENDED: 'SUSPENDED',
     ACTIVATED: 'ACTIVATED',
-    PERMISSIONS_UPDATED: 'PERMISSIONS_UPDATED'
+    PERMISSIONS_UPDATED: 'PERMISSIONS_UPDATED',
+    INTRODUCTION_OUTCOME_UPDATED: 'INTRODUCTION_OUTCOME_UPDATED',
+    MATCHING_EXPORTED: 'MATCHING_EXPORTED'
 };
 
 // Keys for per-admin feature permissions (stored in admin_permission table).
@@ -539,6 +541,13 @@ const PERMISSIONS = {
     ADMIN_USER_LIMIT: {
         VIEW: 'ADMIN_USER_LIMIT.VIEW',
         UPDATE: 'ADMIN_USER_LIMIT.UPDATE'
+    },
+    ADMIN_MATCHING: {
+        EXPORT: 'ADMIN_MATCHING.EXPORT'
+    },
+    ADMIN_INTRODUCTION: {
+        LIST: 'ADMIN_INTRODUCTION.LIST',
+        UPDATE_OUTCOME: 'ADMIN_INTRODUCTION.UPDATE_OUTCOME'
     },
     ADMIN_FAQ: {
         LIST: 'ADMIN_FAQ.LIST',
@@ -1046,6 +1055,24 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     PAYWALL_PROMPT_LOG_FAILED: 'Error encountered while logging the paywall prompt'
 };
 
+const ADMIN_MATCHING_EXPORT_MESSAGES = {
+    INVALID_RANGE: 'from and to must be dates (YYYY-MM-DD), with from not after to',
+    SUMMARY_SUCCESS: 'Export summary fetched successfully',
+    CHECKS_SUCCESS: 'Export checks finished',
+    FAILED: 'Error encountered while preparing the matching export'
+};
+
+const ADMIN_INTRODUCTION_MESSAGES = {
+    LIST_SUCCESS: 'Introductions fetched successfully',
+    LIST_FAILED: 'Error encountered while fetching introductions',
+    UPDATE_SUCCESS: 'Introduction outcome saved',
+    UPDATE_FAILED: 'Error encountered while saving the introduction outcome',
+    INVALID_STATUS: 'Unknown status filter',
+    INVALID_OUTCOME: 'Send meetingHeld, progressed or both, each true, false or null',
+    NOT_FOUND: 'Introduction not found',
+    NOT_ACCEPTED: 'An outcome can only be recorded for an accepted introduction'
+};
+
 const ADMIN_SUBSCRIPTION_MESSAGES = {
     LIST_SUCCESS: 'Subscriptions fetched successfully',
     LIST_FAILED: 'Error encountered while fetching subscriptions',
@@ -1135,6 +1162,7 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
     DEAL_ROOM_TERM_SHEET_MESSAGES, B2B_TERM_SHEET_EDITS_ENABLED, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
     SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG, INVOICE_SELLER, NOTIFICATION_MESSAGES, NOTIFICATION_CONFIG,
+    ADMIN_INTRODUCTION_MESSAGES, ADMIN_MATCHING_EXPORT_MESSAGES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,
     ADMIN_PROFILE_MESSAGES, ROLE_SWITCH_MESSAGES, ADMIN_USER_DETAIL_MESSAGES, LOGIN_LOCKOUT_LIMITS,

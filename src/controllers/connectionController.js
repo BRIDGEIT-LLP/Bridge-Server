@@ -3,14 +3,14 @@
 const { errorLogger } = require('../configs/logger');
 const connectionService = require('../services/connectionService');
 const subscriptionService = require('../services/subscriptionService');
-const matchingEventRepository = require('../repositories/matchingEventRepository');
+const matchingOutcomeEvents = require('../services/matchingOutcomeEvents');
 const HttpResponse = require('../utils/HttpResponse');
-const { MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
 const { CONNECTION_STATUS } = require('../utils/constant');
 
 const sendConnectionRequest = async (req, res, next) => {
     try {
         const { recipientUserId, recipientRoleId, recipientCompanyId, personalMessage, bussinessIntent, expectedDealSize, productServiceDetails, matchRationale, matchPercentage } = req.body;
+        const { suggestionId, displayedPosition } = req.body;
         const { userId, roleId, companyId, role } = req;
 
         // 0. Grace/suspended membership lock (FRD §3.4/§3.9) — read access stays,
@@ -79,16 +79,7 @@ const sendConnectionRequest = async (req, res, next) => {
             .catch((error) => errorLogger.error('Connection request email failed:', error));
 
         // 6. Log the matching event. Not awaited — a logging failure must not fail a sent request.
-        matchingEventRepository.logMatchingEvent({
-            userId,
-            userCompanyId: companyId,
-            userRoleId: roleId,
-            matchProfileId: recipientUserId,
-            matchCompanyId: result.data.recipient_company_id,
-            matchRoleId: result.data.recipient_role_id,
-            compatibilityScore: matchPercentage ?? null,
-            action: MATCHING_EVENT_ACTIONS.CONNECTION_SENT
-        }).catch((error) => errorLogger.error(error));
+        matchingOutcomeEvents.connectionSent({ connection: result.data, matchPercentage, suggestionId, displayedPosition });
 
         return HttpResponse.success(res, { data: result.data, message: result.message, statusCode: result.statusCode });
 

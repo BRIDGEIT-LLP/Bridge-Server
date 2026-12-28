@@ -1,6 +1,8 @@
 'use strict';
 
 const matchingService      = require('./matchingService');
+const matchingSuggestionService = require('../services/matchingSuggestionService');
+const { SUGGESTION_SURFACES } = require('../models/MatchingSuggestion');
 const HttpResponse         = require('../utils/HttpResponse');
 const { MATCHING_MESSAGES } = require('../utils/constant');
 const { errorLogger }      = require('../configs/logger');
@@ -17,7 +19,7 @@ const getMatches = async (req, res) => {
 
         const scope = req.query.scope === 'strict' ? 'strict' : 'flexible';
 
-        const result = await matchingService.getMatches(userId, userRole, scope);
+        const result = await matchingService.getMatchesWithContext(userId, userRole, scope);
 
         if (!result.success) {
             return HttpResponse.error(res, {
@@ -26,9 +28,22 @@ const getMatches = async (req, res) => {
             });
         }
 
+        const viewer = { userId, roleId: req.roleId, companyId: req.companyId };
+        const matches = await matchingSuggestionService.recordSuggestions({
+            matches: result.data.matches,
+            context: result.context,
+            viewer,
+            scope,
+            surface: SUGGESTION_SURFACES.INTRODUCTIONS
+        });
+        const skippedMatches = await matchingSuggestionService.attachExistingSuggestions({
+            matches: result.data.skippedMatches,
+            viewer
+        });
+
         return HttpResponse.success(res, {
             message: result.message,
-            data: result.data,
+            data: { ...result.data, matches, skippedMatches },
             statusCode: result.statusCode
         });
 

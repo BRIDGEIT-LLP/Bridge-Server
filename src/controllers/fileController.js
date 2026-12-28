@@ -12,6 +12,7 @@ const userRepository = require("../repositories/userRepository");
 const { canConnect } = require("../matching/eligibilityService");
 const { isValidUUID } = require("../utils/Helper");
 const notificationEvents = require("../services/notificationEvents");
+const matchingOutcomeEvents = require("../services/matchingOutcomeEvents");
 
 // Container signatures for the accepted intro-video formats. The multipart mimetype
 // is client-supplied, so confirm the bytes really are mp4/mov (ISO BMFF "ftyp") or webm (EBML).
@@ -144,6 +145,10 @@ const filePreview = async (req, res) => {
         } catch (error) {
             if (!isProfileImage) throw error;
             return res.status(204).end();
+        }
+
+        if (s3Key.includes(`/${S3_FILE_TYPE.VAULT}/`)) {
+            matchingOutcomeEvents.documentOpenedByKey({ s3Key, userId });
         }
 
         const ext = s3Key.split('.').pop().toLowerCase();

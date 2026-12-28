@@ -8,6 +8,7 @@ const dealRoomRepository = require('../repositories/dealRoomRepository');
 const dealRoomService = require('./dealRoomService');
 const subscriptionService = require('./subscriptionService');
 const notificationEvents = require('./notificationEvents');
+const matchingOutcomeEvents = require('./matchingOutcomeEvents');
 const { uploadToBucket, getFileBuffer } = require('./s3.service');
 const { CHAT_MEDIA_RULES } = require('../configs/scan');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -143,7 +144,7 @@ const sendMediaMessage = async ({ dealRoomId, senderUserId, senderRoleId, sender
 
 const getMessages = async (dealRoomId, userId) => {
     try {
-        const { error } = await authorize(dealRoomId, userId);
+        const { dealRoom, error } = await authorize(dealRoomId, userId);
         if (error) {
             return error;
         }
@@ -158,6 +159,9 @@ const getMessages = async (dealRoomId, userId) => {
         const senderById = new Map(senders.map((sender) => [sender.id, sender]));
 
         const messages = items.map((item) => ({ ...item, sender: senderById.get(item.sender_user_id) || null }));
+
+        // Opening a Deal Room loads its messages.
+        matchingOutcomeEvents.dealRoomOpened({ dealRoom, userId });
 
         return ServiceResponse.success({ data: messages, message: CHAT_MESSAGES.FETCH_SUCCESS, statusCode: 200 });
     } catch (error) {

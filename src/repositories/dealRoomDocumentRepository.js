@@ -21,4 +21,8 @@ const findById = async (documentId) => {
     return await DealRoomDocument.findOne({ where: { id: documentId, is_deleted: false } });
 };
 
-module.exports = { create, findByDealRoomId, findById };
+const findByS3Key = async (s3Key) => {
+    return await DealRoomDocument.findOne({ where: { s3_key: s3Key, is_deleted: false } });
+};
+
+module.exports = { create, findByDealRoomId, findById, findByS3Key };

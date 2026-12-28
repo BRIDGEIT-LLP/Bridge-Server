@@ -10,8 +10,11 @@ const adminController = require('../controllers/adminController');
 const adminSessionController = require('../controllers/adminSessionController');
 const dashboardController = require('../controllers/dashboardController');
 const faqController = require('../controllers/faqController');
+const adminMatchingExportController = require('../controllers/adminMatchingExportController');
+const adminIntroductionController = require('../controllers/adminIntroductionController');
 const adminManagementRoutes = require('./adminManagementRoutes');
 const adminSubscriptionRoutes = require('./adminSubscriptionRoutes');
+const { validateIntroductionList, validateConnectionId, validateOutcome, validateExportRange } = require('../validations/adminMatchingValidation');
 const { PERMISSIONS } = require('../utils/constant');
 
 // ─── Validation Schemas ────────────────────────────────────────────────────────
@@ -156,6 +159,18 @@ router.put('/faqs/:id', adminMiddleware, authorize(PERMISSIONS.ADMIN_FAQ.UPDATE)
 
 // TODO: add permission for this route
 router.get('/matching-engine/stats', adminMiddleware, adminController.getMatchingEngineStats);
+
+router.get('/matching-engine/export', adminMiddleware, authorize(PERMISSIONS.ADMIN_MATCHING.EXPORT), validateExportRange, adminMatchingExportController.download);
+
+router.get('/matching-engine/export/summary', adminMiddleware, authorize(PERMISSIONS.ADMIN_MATCHING.EXPORT), validateExportRange, adminMatchingExportController.getSummary);
+
+router.get('/matching-engine/export/checks', adminMiddleware, authorize(PERMISSIONS.ADMIN_MATCHING.EXPORT), validateExportRange, adminMatchingExportController.runChecks);
+
+// ─── Introductions (connection requests and what came of them) ────────────────
+
+router.get('/introductions', adminMiddleware, authorize(PERMISSIONS.ADMIN_INTRODUCTION.LIST), validateIntroductionList, adminIntroductionController.getIntroductions);
+
+router.put('/introductions/:connectionId/outcome', adminMiddleware, authorize(PERMISSIONS.ADMIN_INTRODUCTION.UPDATE_OUTCOME), validateConnectionId, validateOutcome, adminIntroductionController.updateOutcome);
 
 // ─── Super Admin — Admin Management ──────────────────────────────────────────
 
