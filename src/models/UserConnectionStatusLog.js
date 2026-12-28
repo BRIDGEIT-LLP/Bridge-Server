@@ -46,7 +46,8 @@ module.exports = (sequelize) => {
     }, {
         tableName: 'user_connection_status_log',
         timestamps: false,
-        initialAutoIncrement: 1
+        initialAutoIncrement: 1,
+        indexes: [{ fields: ['connection_id'], name: 'user_connection_status_log_connection_idx' }]
     });
 
     UserConnectionStatusLog.associate = (models) => {

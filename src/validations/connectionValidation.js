@@ -40,6 +40,13 @@ const sendConnectionRequestSchema = Joi.object({
         'number.integer': 'matchPercentage must be a whole number',
         'number.min': 'matchPercentage must be between 0 and 100',
         'number.max': 'matchPercentage must be between 0 and 100'
+    }),
+    // The introduction card the request was sent from, when there was one.
+    suggestionId: Joi.string().guid({ version: 'uuidv4' }).optional().allow(null).messages({
+        'string.guid': 'suggestionId must be a valid UUID'
+    }),
+    displayedPosition: Joi.number().integer().min(1).max(1000).optional().allow(null).messages({
+        'number.base': 'displayedPosition must be a number'
     })
 });
 

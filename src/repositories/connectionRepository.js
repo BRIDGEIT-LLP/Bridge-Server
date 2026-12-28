@@ -101,6 +101,34 @@ const findDeferredBefore = async (deferredBefore) => {
     );
 };
 
+/**
+ * Requests sent between the two dates that were still open `openForMs` after they were sent: not
+ * accepted, declined, withdrawn or expired by then, whatever happened later.
+ */
+const findUnansweredAfter = async ({ openForMs, sentAfter, sentBefore }) => {
+    return await sequelize.query(
+        `SELECT c.id, c.created_at, c.requester_user_id, c.requester_role_id, c.requester_company_id,
+                c.recipient_user_id, c.recipient_role_id, c.recipient_company_id
+         FROM user_connection c
+         WHERE c.created_at > :sentAfter
+           AND c.created_at <= :sentBefore
+           AND NOT EXISTS (
+               SELECT 1 FROM user_connection_status_log l
+               WHERE l.connection_id = c.id
+                 AND l.status IN (:closing)
+                 AND l.created_at <= c.created_at + (:openForMs * INTERVAL '1 millisecond')
+           )
+         ORDER BY c.id`,
+        {
+            replacements: {
+                sentAfter, sentBefore, openForMs,
+                closing: [CONNECTION_STATUS.ACCEPTED, CONNECTION_STATUS.DECLINED, CONNECTION_STATUS.WITHDRAWN, CONNECTION_STATUS.EXPIRED]
+            },
+            type: QueryTypes.SELECT
+        }
+    );
+};
+
 const findSentByUser = async (userId, roleId) => {
     return await sequelize.query(
         `SELECT
@@ -208,6 +236,7 @@ const findReceivedByUser = async (userId, roleId) => {
 
 module.exports = {
     findDeferredBefore,
+    findUnansweredAfter,
     findExistingConnection,
     softDeleteReopenableConnections,
     findRecipientCompanyUserRole,

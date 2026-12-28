@@ -13,6 +13,7 @@ const { addPdfWatermark, addImageWatermark } = require('./watermark.service');
 const { waterMarkFunction } = require('../utils/Helper');
 const { CHAT_MEDIA_RULES } = require('../configs/scan');
 const notificationEvents = require('./notificationEvents');
+const matchingOutcomeEvents = require('./matchingOutcomeEvents');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { DEAL_ROOM_STAGES, DEAL_ROOM_DOCUMENT_MESSAGES, S3_FILE_TYPE, REDIRECT_ROUTES } = require('../utils/constant');
 
@@ -120,6 +121,8 @@ const download = async ({ dealRoomId, documentId, userId, companyName }) => {
                 ? await addPdfWatermark(buffer, watermarkText)
                 : await addImageWatermark(buffer, watermarkText);
         }
+
+        matchingOutcomeEvents.documentOpened({ document, userId });
 
         return ServiceResponse.success({
             data: { buffer, mimeType: document.mime_type, fileName: document.file_name },

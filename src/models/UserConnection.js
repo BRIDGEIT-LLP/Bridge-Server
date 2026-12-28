@@ -163,7 +163,8 @@ module.exports = (sequelize) => {
                 fields: ['requester_user_id', 'requester_role_id', 'recipient_user_id', 'recipient_role_id', 'status'],
                 where: { is_deleted: false },
                 name: 'uc_unique_connection'
-            }
+            },
+            { fields: ['requester_user_id', 'recipient_user_id'], name: 'user_connection_pair_idx' }
         ]
     });
 

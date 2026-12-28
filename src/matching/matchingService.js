@@ -4,6 +4,7 @@ const matchingRepository = require('./matchingRepository');
 const eligibilityService = require('./eligibilityService');
 const scoringService = require('./scoringService');
 const rationaleService = require('./rationaleService');
+const { getScorerVersion } = require('./scorerVersion');
 const connectionService = require('../services/connectionService');
 const subscriptionService = require('../services/subscriptionService');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -16,9 +17,10 @@ const { isValidUUID } = require('../utils/Helper');
  * Executes the full pipeline: fetch → filter → score → rank → respond.
  *
  * @param {number|string} profileId - The user ID to find matches for
- * @returns {ServiceResponse}
+ * @returns {ServiceResponse} When there are matches it also has `context`: what is needed to record
+ *   them as suggestions. That holds full profile rows, so never send it to a client.
  */
-const getMatches = async (profileId, userRole, scope = 'flexible') => {
+const getMatchesWithContext = async (profileId, userRole, scope = 'flexible') => {
     try {
         const userId = profileId;
         if (!userId || !isValidUUID(userId)) {
@@ -205,11 +207,22 @@ const getMatches = async (profileId, userRole, scope = 'flexible') => {
 
         const limitedMatches = scored.slice(0, scoringConfig.GENERAL.matchesLimit);
 
-        return ServiceResponse.success({
+        const response = ServiceResponse.success({
             message: MATCHING_MESSAGES.MATCH_SUCCESS,
             data: { profileId: userId, matches: limitedMatches, skippedMatches, requestsSentInWindow, requestLimit, requestsRemaining, hasActiveSubscription },
             statusCode: 200
         });
+        return {
+            ...response,
+            context: {
+                sourceProfile,
+                sourceRole,
+                candidatesByKey: new Map(activeCandidates.map((c) => [keyOf(c), c])),
+                rankByKey: new Map(limitedMatches.map((m, index) => [`${m.profileId}:${m.roleId}`, index + 1])),
+                scoringConfig,
+                scorerVersion: getScorerVersion(scoringConfig)
+            }
+        };
 
     } catch (error) {
         errorLogger.error(error);
@@ -220,4 +233,10 @@ const getMatches = async (profileId, userRole, scope = 'flexible') => {
     }
 };
 
-module.exports = { getMatches };
+/** The matches alone, for callers that do not record them as suggestions (e.g. the daily preview job). */
+const getMatches = async (profileId, userRole, scope) => {
+    const { context: _context, ...response } = await getMatchesWithContext(profileId, userRole, scope);
+    return response;
+};
+
+module.exports = { getMatches, getMatchesWithContext };

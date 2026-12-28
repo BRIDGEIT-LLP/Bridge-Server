@@ -3,11 +3,13 @@
 const { differenceInCalendarDays, parse } = require('date-fns');
 const dashboardRepository = require('../repositories/dashboardRepository');
 const matchingService = require('../matching/matchingService');
+const matchingSuggestionService = require('./matchingSuggestionService');
 const connectionService = require('./connectionService');
 const dealRoomService = require('./dealRoomService');
 const subscriptionService = require('./subscriptionService');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
+const { SUGGESTION_SURFACES } = require('../models/MatchingSuggestion');
 const { DASHBOARD_MESSAGES, CONNECTION_STATUS } = require('../utils/constant');
 
 const TOP_INTRODUCTIONS_LIMIT = 3;
@@ -108,7 +110,7 @@ const getUserDashboard = async ({ userId }) => {
 const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
     try {
         const [matchesResult, receivedResult, dealRoomsResult] = await Promise.all([
-            matchingService.getMatches(userId, role)
+            matchingService.getMatchesWithContext(userId, role)
                 .catch((err) => { errorLogger.error(err); return null; }),
             connectionService.getReceivedConnections(userId, roleId)
                 .catch((err) => { errorLogger.error(err); return null; }),
@@ -124,7 +126,14 @@ const getUserDashboardHome = async ({ userId, roleId, role, companyId }) => {
         // profile (already excludes anyone already connected/requested) — capped at
         // the engine's own MATCHES_LIMIT (10), so this is "up to 10", not a true total.
         const introductionsWaitingCount = (matches?.matches || []).length;
-        const topIntroductions = (matches?.matches || []).slice(0, TOP_INTRODUCTIONS_LIMIT);
+        // Only the introductions Home displays are recorded as suggestions.
+        const topIntroductions = await matchingSuggestionService.recordSuggestions({
+            matches: (matches?.matches || []).slice(0, TOP_INTRODUCTIONS_LIMIT),
+            context: matchesResult?.context,
+            viewer: { userId, roleId, companyId },
+            scope: 'flexible',
+            surface: SUGGESTION_SURFACES.HOME
+        });
         const requestsForYou = (receivedConnections || [])
             // Viewed requests are still unanswered, so they stay until accepted, declined or deferred.
             .filter((connection) => [CONNECTION_STATUS.PENDING, CONNECTION_STATUS.VIEWED].includes(connection.connection_status))

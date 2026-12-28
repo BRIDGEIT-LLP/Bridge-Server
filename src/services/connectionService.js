@@ -10,6 +10,7 @@ const { sendTemplatedEmail } = require('./otp.service');
 const userLimitConfigRepository = require('../repositories/userLimitConfigRepository');
 const dealRoomService = require('./dealRoomService');
 const notificationEvents = require('./notificationEvents');
+const matchingOutcomeEvents = require('./matchingOutcomeEvents');
 const adminConfigService = require('./adminConfigService');
 const { canConnect } = require('../matching/eligibilityService');
 const ServiceResponse = require('../utils/ServiceResponse');
@@ -283,6 +284,11 @@ const changeStatus = async ({ connectionId, status, reason, userId }) => {
         }
         if (dealRoomId) {
             notificationEvents.dealRoomCreated({ connection, dealRoomId });
+        }
+        if (status === CONNECTION_STATUS.ACCEPTED) {
+            matchingOutcomeEvents.connectionAccepted(connection);
+        } else if (status === CONNECTION_STATUS.DECLINED) {
+            matchingOutcomeEvents.connectionDeclined(connection);
         }
         return ServiceResponse.success({ data: {connection: updated, deal_room_id: dealRoomId}, message: CONNECTION_MESSAGES[`REQUEST_${status.toUpperCase()}`], statusCode: 200 });
 
