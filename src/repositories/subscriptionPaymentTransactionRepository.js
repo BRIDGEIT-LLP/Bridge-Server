@@ -164,12 +164,20 @@ const findTransactionForInvoice = async (transactionId, userId, companyId) => {
  * call that commits 'success' in between, overwriting a paid transaction's
  * status with 'failed'. A lost race (0 rows affected) means the transaction
  * already resolved some other way and this call correctly becomes a no-op.
+ *
+ * `gatewayPaymentId` is optional — Razorpay attaches a payment id to a
+ * declined/failed attempt the same as a successful one (unlike a bare modal
+ * dismiss with no attempt made, where there's genuinely no payment id yet),
+ * so callers that have one (the webhook, a signature mismatch, or the
+ * client's own reported failure) should pass it through for support/
+ * reconciliation against the Razorpay dashboard.
  */
-const markFailed = async (transactionId, { failureReason, updatedById }, { transaction } = {}) => {
+const markFailed = async (transactionId, { failureReason, gatewayPaymentId, updatedById }, { transaction } = {}) => {
     const [updatedCount] = await SubscriptionPaymentTransaction.update(
         {
             status: 'failed',
             failure_reason: failureReason,
+            ...(gatewayPaymentId ? { gateway_payment_id: gatewayPaymentId } : {}),
             updated_at: new Date(),
             updated_by: updatedById
         },

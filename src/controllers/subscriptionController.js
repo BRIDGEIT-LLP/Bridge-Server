@@ -203,7 +203,7 @@ const verifyCheckoutPayment = async (req, res) => {
 
 /**
  * POST /api/v1/subscriptions/checkout/fail
- * Body: { razorpay_order_id, reason? }
+ * Body: { razorpay_order_id, reason?, attempted?, razorpay_payment_id? }
  * Called by the frontend when Checkout.js reports a failed payment attempt or
  * the user closes the modal without paying — marks the still-pending
  * transaction as failed so it doesn't sit at "pending" waiting on a webhook
@@ -213,14 +213,15 @@ const markCheckoutFailed = async (req, res) => {
     try {
         const userId = req.userId;
         const companyId = req.companyId;
-        const { razorpay_order_id, reason, attempted } = req.body;
+        const { razorpay_order_id, reason, attempted, razorpay_payment_id } = req.body;
 
         const result = await subscriptionService.markCheckoutFailed({
             razorpayOrderId: razorpay_order_id,
             userId,
             companyId,
             reason: reason || null,
-            attempted: !!attempted
+            attempted: !!attempted,
+            razorpayPaymentId: razorpay_payment_id || null
         });
 
         if (!result.success) {
