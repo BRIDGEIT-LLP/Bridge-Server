@@ -1,5 +1,6 @@
 'use strict';
-const { KycInfo, sequelize } = require('../models');
+const { randomUUID } = require('crypto');
+const { KycInfo, KycSubmissionHistory, sequelize } = require('../models');
 const { QueryTypes } = require('sequelize');
 const { KYC_DOC_TYPES } = require('../utils/constant');
 
@@ -38,6 +39,25 @@ const updateKycRecord = async (id, data, options = {}) => {
     }
 
     return updatedRows[0];
+};
+
+// Keeps what was sent in one submission, as it was, after kyc_info is later overwritten.
+const recordSubmission = async (documents, options = {}) => {
+    const submissionId = randomUUID();
+    return await KycSubmissionHistory.bulkCreate(
+        documents.map((d) => ({
+            submission_id: submissionId,
+            company_id: d.company_id,
+            user_id: d.user_id,
+            role_id: d.role_id,
+            document_type: d.document_type,
+            front_s3_key: d.front_s3_key,
+            front_file_name: d.front_file_name,
+            back_s3_key: d.back_s3_key,
+            back_file_name: d.back_file_name
+        })),
+        options
+    );
 };
 
 const bulkCreateKycRecords = async (records, options = {}) => {
@@ -90,4 +110,4 @@ const findAllKycRecordsRaw = async ({ userId, companyId, roleId }) => {
     );
 };
 
-module.exports = { findKycRecord, createKycRecord, updateKycRecord, bulkCreateKycRecords, findAllKycRecords, findAllKycRecordsRaw };
+module.exports = { findKycRecord, createKycRecord, updateKycRecord, bulkCreateKycRecords, findAllKycRecords, findAllKycRecordsRaw, recordSubmission };

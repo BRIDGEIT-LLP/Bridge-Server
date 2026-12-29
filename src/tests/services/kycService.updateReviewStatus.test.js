@@ -90,7 +90,7 @@ describe('kycService.updateReviewStatus — reject / email block', () => {
 
         expect(res.success).toBe(true);
         expect(companyRepository.getCompanyById).toHaveBeenCalledWith('company-1', { transaction: mockTransaction, lock: true });
-        expect(companyRepository.incrementKycRejectionCount).toHaveBeenCalledWith('company-1', { transaction: mockTransaction });
+        expect(companyRepository.incrementKycRejectionCount).toHaveBeenCalledWith('company-1', { transaction: mockTransaction, updatedBy: 'admin-1' });
         expect(emailBlockService.applyBlock).not.toHaveBeenCalled();
         expect(emailBlockService.invalidateSessionCache).not.toHaveBeenCalled();
         expect(res.data).toMatchObject({ kycRejectionCount: 1, maxRejections: 3, isEmailBlocked: false });

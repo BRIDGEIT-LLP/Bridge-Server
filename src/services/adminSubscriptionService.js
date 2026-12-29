@@ -131,7 +131,7 @@ const activateSubscription = async ({ userId, planId, adminId, reason }) => {
         // so the subscription write and the audit row below commit or roll back
         // together — a failed audit insert can no longer leave an unaudited
         // free activation behind.
-        const result = await subscriptionService.selectPlan({ planId, userId, companyId }, { transaction });
+        const result = await subscriptionService.selectPlan({ planId, userId, companyId }, { transaction, changedBy: adminId });
         if (!result.success) {
             await transaction.rollback();
             return result;
@@ -207,7 +207,7 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
         let newEndDate;
 
         if (existingTrial) {
-            newEndDate = await subscriptionRepository.extendEndDate(existingTrial.id, days, { transaction });
+            newEndDate = await subscriptionRepository.extendEndDate(existingTrial.id, days, { transaction, updatedBy: adminId });
             subscriptionId = existingTrial.id;
         } else {
             const startDate = new Date();
@@ -223,7 +223,7 @@ const extendTrial = async ({ userId, planId, days, adminId, reason }) => {
                 billing_cycle: billingCycle,
                 created_by: adminId,
                 created_at: new Date()
-            }, { transaction });
+            }, { transaction, changedBy: adminId });
             subscriptionId = created.id;
         }
 
@@ -320,7 +320,7 @@ const forceApplyReferralCredit = async ({ creditId, adminId, reason }) => {
             return ServiceResponse.error({ message: ADMIN_SUBSCRIPTION_MESSAGES.REFERRAL_CREDIT_ALREADY_APPLIED, statusCode: 400 });
         }
 
-        await subscriptionRepository.extendEndDate(referrerSubscription.id, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS, { transaction });
+        await subscriptionRepository.extendEndDate(referrerSubscription.id, SUBSCRIPTION_CONFIG.REFERRAL_FREE_DAYS, { transaction, updatedBy: adminId });
 
         await subscriptionAdminActionRepository.create({
             referral_credit_id: credit.id,

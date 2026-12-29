@@ -101,7 +101,7 @@ const updateUserProfile = async (req, res, next) => {
     
         const requstPayload = req.body;
     
-        const updateUserRes = await userService.updateUserProfile(requstPayload, userId, companyId);
+        const updateUserRes = await userService.updateUserProfile(requstPayload, userId, companyId, roleId);
         if (!updateUserRes.success) {
             return HttpResponse.error(res, {
                 message: updateUserRes.message,

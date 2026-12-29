@@ -16,6 +16,11 @@ jest.mock('../../repositories/companyRepository', () => ({
     updateCompanyIdentifiers: jest.fn()
 }));
 
+jest.mock('../../services/profileHistoryService', () => ({
+    takeSnapshot: jest.fn(),
+    recordChanges: jest.fn()
+}));
+
 jest.mock('../../services/gstVerificationService', () => ({
     verifyGst: jest.fn()
 }));

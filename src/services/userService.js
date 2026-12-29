@@ -13,6 +13,7 @@ const { USER_MESSAGES, KYC_MESSAGES, GST_MESSAGES, CIN_MESSAGES, DRAFT_MESSAGES,
 const { decrypt } = require('../utils/encryption');
 const { getConnectableRoles } = require('../matching/eligibilityService');
 const emailBlockService = require('./emailBlockService');
+const profileHistoryService = require('./profileHistoryService');
 
 const GSTIN_PATTERN = /^\d{2}[A-Z]{5}\d{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const CIN_PATTERN = /^[A-Z]{1}[0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
@@ -90,6 +91,7 @@ const createUserProfile = async ({ userData, companyId, userId, roleId, draft = 
             ? Object.fromEntries(Object.entries(userData || {}).filter(([, v]) => !(v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))))
             : userData;
 
+        const before = await profileHistoryService.takeSnapshot(userId, companyId, { transaction });
         const user = await userRepository.updateUser(data, userId, { transaction });
         await companyRepository.updateCompanyContact(companyId, data, { transaction });
         if (draft) {
@@ -98,6 +100,7 @@ const createUserProfile = async ({ userData, companyId, userId, roleId, draft = 
             // also clears draft_step
             await companyRepository.markProfileCompleted(userId, companyId, roleId, { transaction });
         }
+        await profileHistoryService.recordChanges(before, { userId, companyId, roleId }, { transaction });
 
         await transaction.commit();
         return ServiceResponse.success({
@@ -386,7 +389,7 @@ const getViewedUserProfile = async ({ companyId, userId, roleId, viewerUserId, v
     });
 };
 
-const updateUserProfile = async (userData, user_id, companyId) => {
+const updateUserProfile = async (userData, user_id, companyId, roleId) => {
     const identifierRes = await prepareCompanyIdentifierPatch(userData, companyId);
     if (!identifierRes.success) {
         return identifierRes;
@@ -394,11 +397,13 @@ const updateUserProfile = async (userData, user_id, companyId) => {
 
     const transaction = await sequelize.transaction();
     try {
+        const before = await profileHistoryService.takeSnapshot(user_id, companyId, { transaction });
         const user = await userRepository.updateUser(userData, user_id, { transaction });
         await companyRepository.updateCompanyContact(companyId, userData, { transaction });
         if (identifierRes.data && Object.keys(identifierRes.data).length > 0) {
             await companyRepository.updateCompanyIdentifiers(companyId, identifierRes.data, { transaction });
         }
+        await profileHistoryService.recordChanges(before, { userId: user_id, companyId, roleId }, { transaction });
         await transaction.commit();
         return ServiceResponse.success({
             message: USER_MESSAGES.UPDATE_SUCCESS,

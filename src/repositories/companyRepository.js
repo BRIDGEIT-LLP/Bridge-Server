@@ -1,5 +1,5 @@
 'use strict';
-const { Company, CompanyUserRole, CompanyRoleMaster, User } = require('../models');
+const { Company, CompanyUserRole, CompanyRoleMaster, User, KycHistory } = require('../models');
 const { sequelize } = require('../models');
 const { QueryTypes } = require('sequelize');
 const { KYC_STATUS } = require('../utils/constant');
@@ -80,18 +80,26 @@ const updatePhoneVerifiedStatus = async (company_id, status, { transaction }) =>
     return updatedCompany;
 };
 
-const updateKycStatus = async (companyId, { isKycVerified, status, rejectionReason }, { transaction } = {}) => {
+const updateKycStatus = async (companyId, { isKycVerified, status, rejectionReason }, { transaction, updatedBy } = {}) => {
     const [, [updatedCompany]] = await Company.update(
-        { is_kyc_verified: isKycVerified, kyc_status: status, kyc_rejection_reason: rejectionReason ?? null, is_kyc_verified: status === 'Approved' },
+        { is_kyc_verified: isKycVerified, kyc_status: status, kyc_rejection_reason: rejectionReason ?? null, is_kyc_verified: status === 'Approved', ...(updatedBy && { updated_by: updatedBy }) },
         { where: { id: companyId }, transaction, returning: true }
+    );
+    await KycHistory.create(
+        { company_id: companyId, status, reason: rejectionReason ?? null, changed_by: updatedBy ?? null },
+        { transaction }
     );
     return updatedCompany;
 };
 
-const markKycUploaded = async (companyId, { transaction } = {}) => {
+const markKycUploaded = async (companyId, { transaction, updatedBy } = {}) => {
     const [, [updatedCompany]] = await Company.update(
         { is_kyc_uploaded: true },
         { where: { id: companyId }, transaction, returning: true }
+    );
+    await KycHistory.create(
+        { company_id: companyId, status: updatedCompany.kyc_status, reason: 'Documents submitted', changed_by: updatedBy ?? null },
+        { transaction }
     );
     return updatedCompany;
 };
@@ -106,9 +114,9 @@ const getCompanyById = async (companyId, { transaction, lock } = {}) => {
 };
 
 // Atomic so concurrent rejections cannot lose an increment.
-const incrementKycRejectionCount = async (companyId, { transaction } = {}) => {
+const incrementKycRejectionCount = async (companyId, { transaction, updatedBy } = {}) => {
     const [, [updatedCompany]] = await Company.update(
-        { kyc_rejection_count: sequelize.literal('kyc_rejection_count + 1') },
+        { kyc_rejection_count: sequelize.literal('kyc_rejection_count + 1'), ...(updatedBy && { updated_by: updatedBy }) },
         { where: { id: companyId }, transaction, returning: true }
     );
     return updatedCompany;
