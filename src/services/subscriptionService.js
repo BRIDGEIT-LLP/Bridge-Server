@@ -233,6 +233,27 @@ const findActivePrememiumSubscription = async (companyId, userId) => {
 };
 
 /**
+ * The user's trial if it is still running, otherwise null. Without a running
+ * trial or an active subscription, no connection requests can be sent.
+ */
+const findRunningTrialSubscription = async (companyId, userId) => {
+    try {
+        const trial = await subscriptoinRepository.findRunningTrialSubscription(companyId, userId);
+        return ServiceResponse.success({
+            data: trial,
+            message: SUBSCRIPTION_MESSAGES.SUBSCRIPTION_FETCH_SUCCESS,
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_MESSAGES.SUBSCRIPTION_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
  * Lazily generates+persists a stable referral code the first time it's
  * needed (FRD §3.7) — "BRIDGE-<FIRSTNAME>-<3 digits>", retried on the rare
  * unique-constraint collision.
@@ -1593,6 +1614,7 @@ module.exports = {
     selectPlan,
     getUserSubscription,
     findActivePrememiumSubscription,
+    findRunningTrialSubscription,
     createCheckoutOrder,
     verifyCheckoutPayment,
     markCheckoutFailed,

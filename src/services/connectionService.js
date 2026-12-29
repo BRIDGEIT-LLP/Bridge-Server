@@ -39,8 +39,14 @@ const getConnectionBillingWindow_internal = (epochDate) => {
     return { windowStart, windowEnd };
 };
 
-const getConnectionBillingWindow = async (userId, subscriptionStartDate = null) => {
+// A running trial is one window from its start to its end, so the trial quota
+// never resets part-way through.
+const getConnectionBillingWindow = async (userId, subscriptionStartDate = null, trial = null) => {
     try {
+        if (trial) {
+            return ServiceResponse.success({ data: { windowStart: new Date(trial.start_date), windowEnd: new Date(trial.end_date) }, statusCode: 200 });
+        }
+
         let epoch = parseWindowEpoch(subscriptionStartDate);
         if (!epoch) {
             const user = await userRepository.getUserById(userId);
@@ -64,10 +70,15 @@ const getConnectionRequestsInWindow = async (userId, windowStart, windowEnd) => 
     }
 };
 
-// Resolution order: per-user override (UserLimitConfig) → trial/plan default
+// No active subscription and no running trial means no requests at all.
+// Otherwise the resolution order is: per-user override (UserLimitConfig) → trial/plan default
 // (TrialConfigMaster, via adminConfigService — already Redis read-through) →
 // hardcoded constant as a last-resort fallback if the config row is missing.
-const getConnectionRequestLimit = async (userId, hasActiveSubscription) => {
+const getConnectionRequestLimit = async (userId, hasActiveSubscription, hasRunningTrial = false) => {
+    if (!hasActiveSubscription && !hasRunningTrial) {
+        return 0;
+    }
+
     const userLimitConfig = await userLimitConfigRepository.findByUserId(userId);
     if (userLimitConfig?.allowed_connections != null && hasActiveSubscription === false) {
         return userLimitConfig.allowed_connections;
@@ -81,8 +92,8 @@ const getConnectionRequestLimit = async (userId, hasActiveSubscription) => {
     return await adminConfigService.getTrialConfigValue(lookup, fallback);
 };
 
-const validateConnectionLimit = async (userId, requestCount, hasActiveSubscription) => {
-    const limit = await getConnectionRequestLimit(userId, hasActiveSubscription);
+const validateConnectionLimit = async (userId, requestCount, hasActiveSubscription, hasRunningTrial = false) => {
+    const limit = await getConnectionRequestLimit(userId, hasActiveSubscription, hasRunningTrial);
     if (requestCount >= limit) {
         return ServiceResponse.error({ message: CONNECTION_MESSAGES.CONNECTION_LIMIT_REACHED, statusCode: 403 });
     }
