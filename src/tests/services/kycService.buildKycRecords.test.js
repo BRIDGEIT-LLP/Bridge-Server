@@ -11,7 +11,8 @@ jest.mock('../../repositories/kycInfoRepository', () => ({
     findAllKycRecords: jest.fn(),
     findAllKycRecordsRaw: jest.fn(),
     createKycRecord: jest.fn(),
-    updateKycRecord: jest.fn()
+    updateKycRecord: jest.fn(),
+    recordSubmission: jest.fn()
 }));
 jest.mock('../../repositories/userRepository', () => ({ updateUser: jest.fn() }));
 jest.mock('../../repositories/userLimitConfigRepository', () => ({}));

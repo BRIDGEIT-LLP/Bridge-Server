@@ -104,7 +104,7 @@ const getPlans = async () => {
  * leaving an unaudited activation if the audit insert fails afterward. When
  * omitted, behaves exactly as before: owns and commits its own transaction.
  */
-const selectPlan = async ({ planId, userId, companyId }, { transaction: externalTransaction } = {}) => {
+const selectPlan = async ({ planId, userId, companyId }, { transaction: externalTransaction, changedBy = userId } = {}) => {
     const transaction = externalTransaction ?? await sequelize.transaction();
     const ownsTransaction = !externalTransaction;
     try {
@@ -118,7 +118,7 @@ const selectPlan = async ({ planId, userId, companyId }, { transaction: external
         }
 
         // Cancel any currently active subscription for this user+company
-        await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, userId, { transaction });
+        await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, changedBy, { transaction });
 
         const startDate = new Date();
         const endDate = addDays(startDate, plan.validity_days);
@@ -139,7 +139,7 @@ const selectPlan = async ({ planId, userId, companyId }, { transaction: external
                 created_by: userId,
                 created_at: new Date()
             },
-            { transaction }
+            { transaction, changedBy }
         );
 
         if (ownsTransaction) await transaction.commit();
@@ -471,7 +471,7 @@ const applyOwnPendingReferralCreditAsReferrer = async (userId, companyId, subscr
  * company that's already a paying/past member) so a trial is never
  * stapled onto real subscription history.
  */
-const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction }) => {
+const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction, changedBy }) => {
     const alreadyHasSubscription = await subscriptionRepository.hasAnySubscription(userId, companyId, { transaction });
     if (alreadyHasSubscription) return null;
 
@@ -502,7 +502,7 @@ const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction
             created_by: userId,
             created_at: new Date()
         },
-        { transaction }
+        { transaction, changedBy }
     );
 };
 
