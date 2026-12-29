@@ -6,7 +6,7 @@ const subscriptionService = require('../services/subscriptionService');
 const matchingEventRepository = require('../repositories/matchingEventRepository');
 const HttpResponse = require('../utils/HttpResponse');
 const { MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
-const { CONNECTION_STATUS } = require('../utils/constant');
+const { CONNECTION_STATUS, CONNECTION_MESSAGES } = require('../utils/constant');
 
 const sendConnectionRequest = async (req, res, next) => {
     try {
@@ -29,11 +29,25 @@ const sendConnectionRequest = async (req, res, next) => {
         const userSubscriptions = subscriptionResult.data; // userSubscriptions
         const hasActiveSubscription = userSubscriptions ? true : false;
 
+        // Without an active subscription, requests are allowed only while the trial runs.
+        let trial = null;
+        if (!hasActiveSubscription) {
+            const trialResult = await subscriptionService.findRunningTrialSubscription(companyId, userId);
+            if (!trialResult.success) {
+                return HttpResponse.error(res, { message: trialResult.message, statusCode: trialResult.statusCode });
+            }
+            trial = trialResult.data;
+            if (!trial) {
+                return HttpResponse.error(res, { message: CONNECTION_MESSAGES.TRIAL_ENDED, statusCode: 403 });
+            }
+        }
+
         // 2. Find the billing window. Active subscription resets the epoch to start_date
-        // so requests sent on the free quota no longer count against this window.
+        // so requests sent during the trial no longer count against this window.
         const windowResult = await connectionService.getConnectionBillingWindow(
             userId,
-            userSubscriptions?.start_date ?? null
+            userSubscriptions?.start_date ?? null,
+            trial
         );
         if (!windowResult.success) {
             return HttpResponse.error(res, { message: windowResult.message, statusCode: windowResult.statusCode });
@@ -49,7 +63,7 @@ const sendConnectionRequest = async (req, res, next) => {
         const requestCount = countResult.data.count
 
         // 4. Validate the limit — return message if exceeded
-        const limitResult = await connectionService.validateConnectionLimit(userId, requestCount, hasActiveSubscription);
+        const limitResult = await connectionService.validateConnectionLimit(userId, requestCount, hasActiveSubscription, Boolean(trial));
         if (!limitResult.success) {
             return HttpResponse.error(res, { message: limitResult.message, statusCode: limitResult.statusCode });
         }
@@ -163,9 +177,19 @@ const getConnectionUsage = async (req, res, next) => {
         }
         const hasActiveSubscription = subscriptionResult.data ? true : false;
 
+        let trial = null;
+        if (!hasActiveSubscription) {
+            const trialResult = await subscriptionService.findRunningTrialSubscription(companyId, userId);
+            if (!trialResult.success) {
+                return HttpResponse.error(res, { message: trialResult.message, statusCode: trialResult.statusCode });
+            }
+            trial = trialResult.data;
+        }
+
         const windowResult = await connectionService.getConnectionBillingWindow(
             userId,
-            subscriptionResult.data?.start_date ?? null
+            subscriptionResult.data?.start_date ?? null,
+            trial
         );
         if (!windowResult.success) {
             return HttpResponse.error(res, { message: windowResult.message, statusCode: windowResult.statusCode });
@@ -177,8 +201,9 @@ const getConnectionUsage = async (req, res, next) => {
             return HttpResponse.error(res, { message: countResult.message, statusCode: countResult.statusCode });
         }
 
-        const requestsUsed = countResult.data.count;
-        const requestLimit = await connectionService.getConnectionRequestLimit(userId, hasActiveSubscription);
+        const requestLimit = await connectionService.getConnectionRequestLimit(userId, hasActiveSubscription, Boolean(trial));
+        // With no subscription and no trial there is no quota to have used.
+        const requestsUsed = requestLimit === 0 ? 0 : countResult.data.count;
         const requestsRemaining = Math.max(requestLimit - requestsUsed, 0);
 
         return HttpResponse.success(res, {
