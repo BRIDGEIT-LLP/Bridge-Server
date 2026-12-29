@@ -1,5 +1,7 @@
 'use strict';
 
+process.env.MATCHING_EXPORT_KEY = 'made-up-key-for-the-tests-only-0123456789';
+
 jest.mock('../../configs/logger', () => ({ errorLogger: { error: jest.fn() } }));
 jest.mock('../../repositories/matchingExportRepository', () => ({ findShown: jest.fn(), findTrainingFields: jest.fn(), countShown: jest.fn() }));
 jest.mock('../../repositories/adminManagementRepository', () => ({}));
@@ -27,7 +29,7 @@ beforeEach(() => {
 
 const readAll = async () => {
     let text = '';
-    for await (const chunk of trainingChunks(range)) text += chunk;
+    for await (const chunk of trainingChunks(range)) text += chunk.text;
     return text.trimEnd().split('\r\n').map((line) => line.slice(1, -1).split('","'));
 };
 

@@ -4,7 +4,7 @@ For training a model that predicts whether an introduction is accepted. Built an
 
 ## Make the training file
 
-Run in the server folder. It only reads the database.
+Run in the server folder. It only reads the database. It needs `MATCHING_EXPORT_KEY`, the same one as the server, so its codes match the admin CSV: see [full-flow.md](full-flow.md#the-export-key).
 
 ```powershell
 npx cross-env APP_ENV=local node scripts/export-matching-training-file.js --out ../training.csv
@@ -12,7 +12,7 @@ npx cross-env APP_ENV=local node scripts/export-matching-training-file.js --out 
 
 `--from 2027-01-01` and `--to 2027-07-01` limit it to cards first shown from and before those dates. An existing file is never overwritten.
 
-It writes two files: the training file, and `training-columns.csv`, which says what each column may be used for. It then prints how many rows it wrote and stops with an error if that differs from the database.
+It writes two files: the training file, and `training-columns.csv`, which says what each column may be used for. Both get their name only when they are complete and the number of rows matches the database. A run that fails leaves no file behind.
 
 **A row** is one suggestion that was shown and whose 30 days are over.
 

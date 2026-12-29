@@ -1,6 +1,10 @@
 'use strict';
 
+process.env.MATCHING_EXPORT_KEY = 'made-up-key-for-the-tests-only-0123456789';
+
 const { COLUMNS, toExportRow, memberCode, csvLine } = require('../../matching/exportRow');
+
+const { exportCode } = require('../../matching/exportCode');
 
 const DAY = 24 * 60 * 60 * 1000;
 const SHOWN = Date.parse('2026-11-01T10:00:00.000Z');
@@ -25,10 +29,10 @@ test('has exactly the agreed columns, with coded members and the stored score', 
     const result = row();
     expect(Object.keys(result)).toEqual(COLUMNS);
     expect(result).toMatchObject({
-        suggestion_id: 'sug-1', pair_id: 'pair-1', member_a: memberCode('user-a'), member_b: memberCode('user-b'),
+        suggestion_id: 'sug-1', pair_id: exportCode('pair', 'pair-1'), member_a: memberCode('user-a'), member_b: memberCode('user-b'),
         shown_at: iso(0), position: 3, match_score: '81.00', scorer_version: 'v1'
     });
-    expect(JSON.stringify(result)).not.toMatch(/user-[ab]/);
+    expect(JSON.stringify(result)).not.toMatch(/user-[ab]|pair-1/);
     expect(memberCode('user-a')).toBe(memberCode('user-a'));
 });
 

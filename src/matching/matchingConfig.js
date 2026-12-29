@@ -105,6 +105,27 @@ const COMPLETENESS_FIELDS = {
     ]
 };
 
+// ── Recorded suggestions and their outcomes ───────────────────────────────────
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A suggestion is one record for this long after its first showing. Its outcome is what stands when that time is over. */
+const SUGGESTION_WINDOW_MS = 30 * DAY_MS;
+
+/** A request neither accepted nor declined this long after it was sent has had no reply. */
+const NO_REPLY_AFTER_MS = 7 * DAY_MS;
+
+/** How far back the no-reply job looks on each run, so days the server was down are caught up. */
+const NO_REPLY_LOOK_BACK_MS = 60 * DAY_MS;
+
+/** A card reported as shown again within this time of its last counted showing is the same look at it, and is not counted. */
+const SHOWN_REPEAT_MS = 10 * 1000;
+
+/** Highest place on screen that is stored for a card. */
+const MAX_DISPLAYED_POSITION = 1000;
+
+// Raise this when the scoring code itself changes. Changed values show up in the hash of getScorerVersion.
+const SCORER_RULES_VERSION = 'rules-v1';
+
 module.exports = {
     DEFAULT_SCORING_CONFIG,
     ELIGIBLE_ROLE_PAIRS,
@@ -113,5 +134,11 @@ module.exports = {
     FUNDING_STAGE_ORDER,
     STATE_TO_REGION,
     INTENT_COMPATIBILITY,
-    COMPLETENESS_FIELDS
+    COMPLETENESS_FIELDS,
+    SUGGESTION_WINDOW_MS,
+    NO_REPLY_AFTER_MS,
+    NO_REPLY_LOOK_BACK_MS,
+    SHOWN_REPEAT_MS,
+    MAX_DISPLAYED_POSITION,
+    SCORER_RULES_VERSION
 };

@@ -1,7 +1,7 @@
 'use strict';
 
 jest.mock('../../configs/logger', () => ({ errorLogger: { error: jest.fn() } }));
-jest.mock('../../services/matchingExportService', () => ({ csvChunks: jest.fn(), getSummary: jest.fn(), logExport: jest.fn(), runChecks: jest.fn() }));
+jest.mock('../../services/matchingExportService', () => ({ csvChunks: jest.fn(), getSummary: jest.fn(), logExport: jest.fn(), refuseWithoutKey: jest.fn(() => null), runChecks: jest.fn() }));
 
 const { PassThrough } = require('stream');
 const service = require('../../services/matchingExportService');
@@ -37,6 +37,16 @@ test.each([{ from: '2026-02-30' }, { to: 'today' }, { from: ['2026-01-01'] }, { 
     res.status.mockReturnThis();
     await download({ query }, res);
     expect(res.status).toHaveBeenCalledWith(400);
+    expect(service.logExport).not.toHaveBeenCalled();
+});
+
+test('without a key the export is refused with its message, and nothing is logged', async () => {
+    service.refuseWithoutKey.mockReturnValue({ success: false, message: 'not set up', statusCode: 503 });
+    const res = respond();
+    res.status.mockReturnThis();
+    await download({ query: {}, adminId: 'admin-1' }, res);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json.mock.calls[0][0].message).toBe('not set up');
     expect(service.logExport).not.toHaveBeenCalled();
 });
 

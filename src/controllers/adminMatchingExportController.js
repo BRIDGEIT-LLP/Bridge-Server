@@ -13,6 +13,8 @@ const send = (res, result) => (result.success
 
 /** GET /api/v1/admin/matching-engine/export?from=&to= : the CSV */
 const download = async (req, res) => {
+    const refused = matchingExportService.refuseWithoutKey();
+    if (refused) return send(res, refused);
     const { from, to, range } = req.validatedQuery;
     try {
         await matchingExportService.logExport({ adminId: req.adminId, from, to, range });

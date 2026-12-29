@@ -1,10 +1,9 @@
 'use strict';
 
-const { OUTCOMES, OUTCOME_AFTER_MS, toExportRow, withoutContactDetails } = require('./exportRow');
+const { toExportRow, withoutContactDetails } = require('./exportRow');
+const { SUGGESTION_WINDOW_MS } = require('./matchingConfig');
 const { COMMON_FIELDS, ROLE_FIELDS } = require('./suggestionSnapshot');
-
-/** What a column may be used for. Only FEATURE columns may be given to a model as they are. */
-const USES = { FEATURE: 'feature', POSITION: 'position_only', SPLIT: 'split_only', LABEL: 'label' };
+const { SUGGESTION_OUTCOMES: OUTCOMES, TRAINING_COLUMN_USES: USES, USER_ROLES_CODE } = require('../utils/constant');
 
 const FACTORS = ['sector', 'intent', 'stage', 'geo', 'revenue', 'moq', 'completeness', 'exportReady'];
 const SIDES = ['viewer', 'candidate'];
@@ -99,10 +98,11 @@ const comparePair = (viewer, candidate) => {
         same_state: sameValue(viewer.state, candidate.state),
         same_country: sameValue(viewer.country, candidate.country)
     };
-    const roles = `${viewer.role}>${candidate.role}`;
-    if (roles === 'STARTUP>INVESTOR') return { ...result, ...compareFunding(viewer, candidate) };
-    if (roles === 'INVESTOR>STARTUP') return { ...result, ...compareFunding(candidate, viewer) };
-    if (roles !== 'B2B>B2B') return result;
+    const { STARTUP, INVESTOR, B2B } = USER_ROLES_CODE;
+    const between = (viewerRole, candidateRole) => viewer.role === viewerRole && candidate.role === candidateRole;
+    if (between(STARTUP, INVESTOR)) return { ...result, ...compareFunding(viewer, candidate) };
+    if (between(INVESTOR, STARTUP)) return { ...result, ...compareFunding(candidate, viewer) };
+    if (!between(B2B, B2B)) return result;
     const orders = [amount(viewer.min_order_quantity), amount(candidate.min_order_quantity)];
     return {
         ...result,
@@ -119,7 +119,7 @@ const comparePair = (viewer, candidate) => {
  * @param {Object} fields - the same suggestion, from matchingExportRepository.findTrainingFields
  */
 const toTrainingRow = (suggestion, fields) => {
-    const settledAt = new Date(new Date(suggestion.first_shown_at).getTime() + OUTCOME_AFTER_MS);
+    const settledAt = new Date(new Date(suggestion.first_shown_at).getTime() + SUGGESTION_WINDOW_MS);
     const exported = toExportRow(suggestion, settledAt);
     const { viewer, candidate } = fields.profile_snapshot;
     const profiles = { viewer, candidate };

@@ -124,10 +124,32 @@ describe('recordSuggestions', () => {
 
 test('a showing is counted and logged in one transaction, with the stored score', async () => {
     const suggestion = { id: 'sug-1', algorithm_type: 'rule_based', compatibility_score: '81.00', profile_snapshot: { candidate: { primary_sector: ['fintech'] } } };
+    repo.recordShown.mockResolvedValue(true);
     await service.logShown({ event: { userId: 'viewer-1', displayedPosition: 3 }, suggestion });
     expect(repo.recordShown).toHaveBeenCalledWith('sug-1', { displayedPosition: 3, transaction: 'tx' });
     expect(eventRepo.logMatchingEvent).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'shown', actorType: 'viewer', suggestionId: 'sug-1', compatibilityScore: '81.00', matchSector: 'fintech' }),
         { transaction: 'tx' }
     );
+});
+
+test('a repeat that is not counted is not logged either', async () => {
+    repo.recordShown.mockResolvedValue(false);
+    await service.logShown({ event: { userId: 'viewer-1' }, suggestion: { id: 'sug-1' } });
+    expect(eventRepo.logMatchingEvent).not.toHaveBeenCalled();
+});
+
+test('without a suggestion, reports of the same card in the same 10 seconds share one id', async () => {
+    const event = { userId: 'viewer-1', userRoleId: 1, matchProfileId: 'other', matchRoleId: 2 };
+    const now = jest.spyOn(Date, 'now');
+    const idAt = async (ms, change = {}) => {
+        now.mockReturnValue(ms);
+        await service.logShown({ event: { ...event, ...change }, suggestion: null });
+        return eventRepo.logMatchingEvent.mock.calls.at(-1)[0].id;
+    };
+    const first = await idAt(20000);
+    expect(await idAt(29999)).toBe(first);
+    expect(await idAt(30000)).not.toBe(first);
+    expect(await idAt(20000, { matchProfileId: 'another' })).not.toBe(first);
+    now.mockRestore();
 });

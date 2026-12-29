@@ -3,10 +3,11 @@
 const matchingExportRepository = require('../repositories/matchingExportRepository');
 const adminManagementRepository = require('../repositories/adminManagementRepository');
 const matchingSaveFailures = require('./matchingSaveFailures');
-const { COLUMNS, OUTCOMES, toExportRow, csvLine } = require('../matching/exportRow');
+const { COLUMNS, toExportRow, csvLine } = require('../matching/exportRow');
+const { hasExportKey } = require('../matching/exportCode');
 const ServiceResponse = require('../utils/ServiceResponse');
 const { errorLogger } = require('../configs/logger');
-const { ADMIN_ACTIVITY_ACTIONS, ADMIN_MATCHING_EXPORT_MESSAGES: MESSAGES } = require('../utils/constant');
+const { ADMIN_ACTIVITY_ACTIONS, ADMIN_MATCHING_EXPORT_MESSAGES: MESSAGES, SUGGESTION_OUTCOMES: OUTCOMES } = require('../utils/constant');
 
 const BATCH_SIZE = 500;
 const FAILURE_DAYS = 14;
@@ -106,7 +107,12 @@ const compareWithTables = async (range) => {
     };
 };
 
+/** An error result when the server has no key for the member codes, else null. */
+const refuseWithoutKey = () => (hasExportKey() ? null : ServiceResponse.error({ message: MESSAGES.KEY_MISSING, statusCode: 503 }));
+
 const runChecks = async (range) => {
+    const refused = refuseWithoutKey();
+    if (refused) return refused;
     try {
         return ServiceResponse.success({ message: MESSAGES.CHECKS_SUCCESS, data: await compareWithTables(range), statusCode: 200 });
     } catch (error) {
@@ -115,4 +121,4 @@ const runChecks = async (range) => {
     }
 };
 
-module.exports = { shownBatches, csvChunks, getSummary, logExport, runChecks };
+module.exports = { shownBatches, csvChunks, getSummary, logExport, refuseWithoutKey, runChecks };

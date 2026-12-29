@@ -9,7 +9,7 @@
  * says which of the two acted, and is empty for no_reply. Each has a fixed id, so logging one again adds nothing.
  */
 
-const { MATCHING_EVENT_ACTIONS: ACTIONS, EVENT_ACTORS } = require('../models/MatchingEvent');
+const { MATCHING_EVENT_ACTIONS: ACTIONS } = require('../models/MatchingEvent');
 const matchingEventRepository = require('../repositories/matchingEventRepository');
 const matchingSuggestionRepository = require('../repositories/matchingSuggestionRepository');
 const connectionRepository = require('../repositories/connectionRepository');
@@ -18,9 +18,8 @@ const dealRoomDocumentRepository = require('../repositories/dealRoomDocumentRepo
 const { eventFieldsFrom, resolveForEvent } = require('./matchingSuggestionService');
 const { stableId } = require('../utils/stableId');
 const { recordSaveFailure } = require('./matchingSaveFailures');
-
-/** A request neither accepted nor declined this long after it was sent has had no reply. */
-const NO_REPLY_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+const { NO_REPLY_AFTER_MS } = require('../matching/matchingConfig');
+const { EVENT_ACTORS } = require('../utils/constant');
 
 const safe = (fn) => async (...args) => {
     try {
@@ -198,6 +197,6 @@ const documentOpenedByKey = safe(async ({ s3Key, userId }) => {
 });
 
 module.exports = {
-    NO_REPLY_AFTER_MS, logNoReplies, connectionSent, connectionAccepted, connectionDeclined,
+    logNoReplies, connectionSent, connectionAccepted, connectionDeclined,
     dealRoomOpened, documentOpened, documentOpenedByKey
 };

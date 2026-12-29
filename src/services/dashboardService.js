@@ -9,8 +9,7 @@ const dealRoomService = require('./dealRoomService');
 const subscriptionService = require('./subscriptionService');
 const { errorLogger } = require('../configs/logger');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { SUGGESTION_SURFACES } = require('../models/MatchingSuggestion');
-const { DASHBOARD_MESSAGES, CONNECTION_STATUS } = require('../utils/constant');
+const { DASHBOARD_MESSAGES, CONNECTION_STATUS, SUGGESTION_SURFACES } = require('../utils/constant');
 
 const TOP_INTRODUCTIONS_LIMIT = 3;
 const REQUESTS_FOR_YOU_LIMIT = 5;

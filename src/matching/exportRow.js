@@ -1,20 +1,8 @@
 'use strict';
 
-const { stableId } = require('../utils/stableId');
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** An outcome is settled this long after the first showing. */
-const OUTCOME_AFTER_MS = 30 * DAY_MS;
-
-const OUTCOMES = {
-    ACCEPTED: 'accepted',
-    DECLINED: 'declined',
-    NO_REPLY: 'no_reply',
-    WITHDRAWN: 'withdrawn',
-    SKIPPED: 'skipped',
-    IRRELEVANT: 'irrelevant',
-    NO_ACTION: 'no_action'
-};
+const { exportCode } = require('./exportCode');
+const { SUGGESTION_WINDOW_MS } = require('./matchingConfig');
+const { SUGGESTION_OUTCOMES: OUTCOMES } = require('../utils/constant');
 
 const COLUMNS = [
     'suggestion_id', 'pair_id', 'member_a', 'member_b', 'a_answer', 'a_answer_at', 'b_answer', 'b_answer_at',
@@ -24,7 +12,7 @@ const COLUMNS = [
 const time = (value) => (value ? new Date(value).getTime() : null);
 
 /** The same member always gets the same code. It is not their user id. */
-const memberCode = (userId) => stableId('export_member', userId);
+const memberCode = (userId) => exportCode('member', userId);
 
 /** What the viewer last did with the card itself, up to `until`: 'skipped', 'irrelevant' or null. */
 const cardAnswer = (signals, until) => {
@@ -75,7 +63,7 @@ const outcomeAt = (suggestion, until) => {
  */
 const toExportRow = (suggestion, now) => {
     const latest = now.getTime();
-    const settledAt = time(suggestion.first_shown_at) + OUTCOME_AFTER_MS;
+    const settledAt = time(suggestion.first_shown_at) + SUGGESTION_WINDOW_MS;
 
     const request = requestAt(suggestion.requests, latest);
     const sender = request ? { answer: 'yes', at: request.sentAt } : null;
@@ -90,7 +78,8 @@ const toExportRow = (suggestion, now) => {
 
     return {
         suggestion_id: suggestion.id,
-        pair_id: suggestion.pair_id,
+        // Coded too: the stored pair id is calculated from the two user ids.
+        pair_id: exportCode('pair', suggestion.pair_id),
         member_a: memberCode(suggestion.viewer_user_id),
         member_b: memberCode(suggestion.candidate_user_id),
         a_answer: a?.answer ?? '',
@@ -122,4 +111,4 @@ const csvCell = (value) => {
 
 const csvLine = (values) => `${values.map(csvCell).join(',')}\r\n`;
 
-module.exports = { COLUMNS, OUTCOMES, OUTCOME_AFTER_MS, toExportRow, memberCode, withoutContactDetails, csvLine };
+module.exports = { COLUMNS, toExportRow, memberCode, withoutContactDetails, csvLine };

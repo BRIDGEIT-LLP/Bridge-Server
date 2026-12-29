@@ -4,18 +4,16 @@ const cron = require('node-cron');
 const connectionRepository = require('../repositories/connectionRepository');
 const matchingOutcomeEvents = require('../services/matchingOutcomeEvents');
 const matchingSaveFailures = require('../services/matchingSaveFailures');
+const { NO_REPLY_AFTER_MS, NO_REPLY_LOOK_BACK_MS } = require('../matching/matchingConfig');
 const { errorLogger } = require('../configs/logger');
-
-// How far back each run looks, so days the server was down are caught up.
-const LOOK_BACK_MS = 60 * 24 * 60 * 60 * 1000;
 
 /** Logs a no_reply event for every request that went 7 days without being accepted or declined. */
 const logUnansweredRequests = async (now = new Date()) => {
     try {
         const connections = await connectionRepository.findUnansweredAfter({
-            openForMs: matchingOutcomeEvents.NO_REPLY_AFTER_MS,
-            sentAfter: new Date(now.getTime() - LOOK_BACK_MS),
-            sentBefore: new Date(now.getTime() - matchingOutcomeEvents.NO_REPLY_AFTER_MS)
+            openForMs: NO_REPLY_AFTER_MS,
+            sentAfter: new Date(now.getTime() - NO_REPLY_LOOK_BACK_MS),
+            sentBefore: new Date(now.getTime() - NO_REPLY_AFTER_MS)
         });
         const count = await matchingOutcomeEvents.logNoReplies(connections);
         if (count > 0) {

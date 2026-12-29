@@ -60,7 +60,7 @@ The primary keys are the only new unique rules. "One suggestion per viewer and c
 | `served_at` | timestamptz | no | | Last sent to the browser before the first showing |
 | `first_shown_at` | timestamptz | yes | | First time really on screen. Empty: never seen. Starts the 30 days |
 | `last_shown_at` | timestamptz | yes | | Latest showing |
-| `shown_count` | integer | no | 0 | Number of showings |
+| `shown_count` | integer | no | 0 | Number of showings. Another one within 10 seconds is not counted |
 | `profile_snapshot` | jsonb | no | | `{ "viewer": {…}, "candidate": {…} }`, see below |
 | `created_at` | timestamptz | no | now() | |
 | `updated_at` | timestamptz | yes | | |
@@ -159,7 +159,7 @@ All events are rows in `matching_events`. All three roles (Startup, Investor, B2
 
 | `action` | New? | Trigger | Repeats |
 |---|---|---|---|
-| `shown` | Newly captured. The name existed | Half of a card on Home or Introductions visible for one second | Once per card per visit. Also updates the suggestion's shown columns |
+| `shown` | Newly captured. The name existed | Half of a card on Home or Introductions visible for one second | Once per card per visit, and not again within 10 seconds of the last counted one: moving straight from Home to Introductions is one look. The server decides this, so a repeated call cannot raise the count. Also updates the suggestion's shown columns |
 | `skipped` | existing | Skip on Introductions | Every time |
 | `unskipped` | existing | Undo skip | Every time |
 | `interested_flag` | existing | Like on Introductions | Once per visit |
@@ -201,8 +201,9 @@ From the admin Matching Engine page, or `GET /api/v1/admin/matching-engine/expor
 
 | CSV column | Source |
 |---|---|
-| `suggestion_id`, `pair_id` | `matching_suggestion.id`, `.pair_id` |
-| `member_a`, `member_b` | Codes calculated from `viewer_user_id` and `candidate_user_id` |
+| `suggestion_id` | `matching_suggestion.id` |
+| `pair_id` | Code calculated from `.pair_id` with `MATCHING_EXPORT_KEY` |
+| `member_a`, `member_b` | Codes calculated from `viewer_user_id` and `candidate_user_id` with `MATCHING_EXPORT_KEY` |
 | `a_answer`, `a_answer_at` | yes: the viewer sent a request (`user_connection.created_at`) or accepted one (status log). no: declined one, or skipped (not undone) or marked not relevant (`action_at`) |
 | `b_answer`, `b_answer_at` | yes: the candidate sent or accepted a request. no: declined |
 | `shown_at` | `first_shown_at` |

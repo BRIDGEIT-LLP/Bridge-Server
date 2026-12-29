@@ -2,9 +2,8 @@
 
 const matchingService      = require('./matchingService');
 const matchingSuggestionService = require('../services/matchingSuggestionService');
-const { SUGGESTION_SURFACES } = require('../models/MatchingSuggestion');
 const HttpResponse         = require('../utils/HttpResponse');
-const { MATCHING_MESSAGES } = require('../utils/constant');
+const { MATCHING_MESSAGES, SUGGESTION_SURFACES } = require('../utils/constant');
 const { errorLogger }      = require('../configs/logger');
 
 /**

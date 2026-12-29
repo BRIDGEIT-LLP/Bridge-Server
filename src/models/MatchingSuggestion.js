@@ -2,12 +2,6 @@
 
 const { DataTypes } = require('sequelize');
 
-/** Screens that create suggestion records. */
-const SUGGESTION_SURFACES = {
-    INTRODUCTIONS: 'introductions',
-    HOME: 'home'
-};
-
 /**
  * One suggestion of a candidate to a member (the viewer), per role pair, per 30 days from its
  * first showing. matching_events.suggestion_id points here.
@@ -105,5 +99,3 @@ module.exports = (sequelize) => {
 
     return MatchingSuggestion;
 };
-
-module.exports.SUGGESTION_SURFACES = SUGGESTION_SURFACES;

@@ -1,5 +1,7 @@
 'use strict';
 
+process.env.MATCHING_EXPORT_KEY = 'made-up-key-for-the-tests-only-0123456789';
+
 jest.mock('../../configs/logger', () => ({ errorLogger: { error: jest.fn() } }));
 jest.mock('../../repositories/matchingExportRepository', () => ({
     findShown: jest.fn(), countShown: jest.fn(), countRequestsWithoutSuggestion: jest.fn(), countMismatches: jest.fn(), countAcceptedByEvents: jest.fn()

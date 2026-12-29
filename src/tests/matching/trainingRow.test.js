@@ -1,5 +1,7 @@
 'use strict';
 
+process.env.MATCHING_EXPORT_KEY = 'made-up-key-for-the-tests-only-0123456789';
+
 const { toExportRow } = require('../../matching/exportRow');
 const { USES, COLUMN_GUIDE, TRAINING_COLUMNS, toTrainingRow } = require('../../matching/trainingRow');
 

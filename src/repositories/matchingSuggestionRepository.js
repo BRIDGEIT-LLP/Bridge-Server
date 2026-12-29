@@ -2,12 +2,11 @@
 
 const { Op } = require('sequelize');
 const { sequelize, MatchingSuggestion, MatchingScorerVersion, MatchingEvent } = require('../models');
-
-const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const { SUGGESTION_WINDOW_MS, SHOWN_REPEAT_MS } = require('../matching/matchingConfig');
 
 /** Suggestions whose 30-day window contains `at`. The window starts at the first showing, or at the last serving if never shown. */
 const openAt = (at) => {
-    const since = new Date(at.getTime() - WINDOW_MS);
+    const since = new Date(at.getTime() - SUGGESTION_WINDOW_MS);
     return {
         served_at: { [Op.lte]: at },
         [Op.or]: [
@@ -107,9 +106,12 @@ const saveServed = async ({ viewerUserId, viewerRoleId, rows, scorer }) => {
 /**
  * Counts one showing. Done in the database, so showings reported together are all counted.
  * The first one also settles the displayed position, when the screen reported it.
+ * A repeat within SHOWN_REPEAT_MS changes nothing. Of two that arrive together, the second waits for
+ * the first one's row lock and then sees its last_shown_at.
+ * @returns {boolean} whether it was counted
  */
 const recordShown = async (id, { displayedPosition = null, transaction } = {}) => {
-    await sequelize.query(
+    const [counted] = await sequelize.query(
         `UPDATE matching_suggestion
          SET displayed_position = CASE
                  WHEN first_shown_at IS NULL THEN COALESCE(CAST(:displayedPosition AS INTEGER), displayed_position)
@@ -119,9 +121,12 @@ const recordShown = async (id, { displayedPosition = null, transaction } = {}) =
              last_shown_at = NOW(),
              shown_count = shown_count + 1,
              updated_at = NOW()
-         WHERE id = :id`,
-        { replacements: { id, displayedPosition }, transaction }
+         WHERE id = :id
+           AND (last_shown_at IS NULL OR last_shown_at <= NOW() - :repeatMs * INTERVAL '1 millisecond')
+         RETURNING id`,
+        { replacements: { id, displayedPosition, repeatMs: SHOWN_REPEAT_MS }, transaction }
     );
+    return counted.length > 0;
 };
 
 module.exports = { findOpenForViewer, findOpen, findById, saveServed, recordShown };

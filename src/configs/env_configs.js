@@ -18,6 +18,9 @@ const env = {
     // by the browser on any non-HTTPS connection, silently breaking auth. Only flip this
     // on once the deployment is confirmed to be served over HTTPS.
     COOKIE_SECURE: process.env.COOKIE_SECURE === 'true',
+    // Secret behind the member codes in the matching exports, at least 32 characters. Without it only
+    // the exports refuse. Keep it the same: with another key, new codes no longer match earlier files.
+    MATCHING_EXPORT_KEY: process.env.MATCHING_EXPORT_KEY,
     DB: {
         DB_HOST: process.env.DB_HOST,
         DB_PORT: process.env.DB_PORT,

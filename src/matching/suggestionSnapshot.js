@@ -1,6 +1,7 @@
 'use strict';
 
 const { calculateCompletenessScore } = require('./scoringService');
+const { USER_ROLES_CODE } = require('../utils/constant');
 
 /**
  * Profile fields kept with a suggestion: only the structured ones the scorer reads.
@@ -9,12 +10,12 @@ const { calculateCompletenessScore } = require('./scoringService');
  */
 const COMMON_FIELDS = ['country', 'continent', 'state', 'primary_sector'];
 const ROLE_FIELDS = {
-    STARTUP: ['funding_stage', 'funding_currency', 'funding_ask_amt_min', 'funding_ask_amt_max', 'startup_intent'],
-    INVESTOR: [
+    [USER_ROLES_CODE.STARTUP]: ['funding_stage', 'funding_currency', 'funding_ask_amt_min', 'funding_ask_amt_max', 'startup_intent'],
+    [USER_ROLES_CODE.INVESTOR]: [
         'prefrerred_investment_stage', 'ticket_currency', 'ticket_size_amt_min', 'ticket_size_amt_max',
         'geographic_investment_preference', 'investor_intent'
     ],
-    B2B: [
+    [USER_ROLES_CODE.B2B]: [
         'b2b_sub_sector', 'revenue_band', 'min_order_quantity', 'export_rediness',
         'b2b_geography_country', 'b2b_intent'
     ]

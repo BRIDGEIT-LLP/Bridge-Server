@@ -21,19 +21,10 @@ const MATCHING_EVENT_ACTIONS = {
     PROFILE_VIEWED: 'profile_viewed'
 };
 
-/** Optional reasons a member can give with irrelevant_flag */
-const IRRELEVANT_REASONS = ['sector', 'location', 'size_or_stage', 'already_know', 'other'];
-
 /** Algorithm types — tracks cold-start vs. ML ratio (FRD 12.3) */
 const ALGORITHM_TYPES = {
     RULE_BASED: 'rule_based',
     ML_MODEL:   'ml_model'
-};
-
-/** Who did it: the member the profile was suggested to (user_id), or the suggested member (match_profile_id). */
-const EVENT_ACTORS = {
-    VIEWER:    'viewer',
-    CANDIDATE: 'candidate'
 };
 
 module.exports = (sequelize) => {
@@ -127,13 +118,13 @@ module.exports = (sequelize) => {
             allowNull: true
         },
 
-        // One of EVENT_ACTORS. Null for no_reply: nobody acted.
+        // One of EVENT_ACTORS (utils/constant.js). Null for no_reply: nobody acted.
         actor_type: {
             type: DataTypes.STRING(20),
             allowNull: true
         },
 
-        // One of IRRELEVANT_REASONS, when the member gave a reason with irrelevant_flag
+        // One of IRRELEVANT_REASONS (utils/constant.js), when the member gave a reason with irrelevant_flag
         irrelevant_reason: {
             type: DataTypes.STRING(50),
             allowNull: true
@@ -211,6 +202,4 @@ module.exports = (sequelize) => {
 };
 
 module.exports.MATCHING_EVENT_ACTIONS = MATCHING_EVENT_ACTIONS;
-module.exports.IRRELEVANT_REASONS     = IRRELEVANT_REASONS;
 module.exports.ALGORITHM_TYPES        = ALGORITHM_TYPES;
-module.exports.EVENT_ACTORS           = EVENT_ACTORS;

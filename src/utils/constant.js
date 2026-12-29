@@ -1055,11 +1055,58 @@ const SUBSCRIPTION_PAYMENT_MESSAGES = {
     PAYWALL_PROMPT_LOG_FAILED: 'Error encountered while logging the paywall prompt'
 };
 
+/** Who did a matching event: the member the profile was suggested to (user_id), or the suggested member (match_profile_id). */
+const EVENT_ACTORS = {
+    VIEWER: 'viewer',
+    CANDIDATE: 'candidate'
+};
+
+/** Optional reasons a member can give with irrelevant_flag. */
+const IRRELEVANT_REASONS = ['sector', 'location', 'size_or_stage', 'already_know', 'other'];
+
+/** Screens that create suggestion records. */
+const SUGGESTION_SURFACES = {
+    INTRODUCTIONS: 'introductions',
+    HOME: 'home'
+};
+
+/** What became of a suggestion, in the admin export and the training file. */
+const SUGGESTION_OUTCOMES = {
+    ACCEPTED: 'accepted',
+    DECLINED: 'declined',
+    NO_REPLY: 'no_reply',
+    WITHDRAWN: 'withdrawn',
+    SKIPPED: 'skipped',
+    IRRELEVANT: 'irrelevant',
+    NO_ACTION: 'no_action'
+};
+
+/** What a training file column may be used for. Only FEATURE columns may be given to a model as they are. */
+const TRAINING_COLUMN_USES = {
+    FEATURE: 'feature',
+    POSITION: 'position_only',
+    SPLIT: 'split_only',
+    LABEL: 'label'
+};
+
+const MATCHING_EVENT_MESSAGES = {
+    LOGGED: 'Event logged.',
+    SKIPPED: 'Event skipped.',
+    IRRELEVANT_FAILED: 'Could not mark this profile as not relevant.',
+    INVALID_PROFILE: 'matchProfileId must be a valid UUID.',
+    INVALID_ACTION: 'action must be one of:',
+    INVALID_SUGGESTION_ID: 'suggestionId must be a valid UUID.',
+    INVALID_REASON: 'irrelevantReason is only for irrelevant_flag and must be one of:',
+    INVALID_ROLE: 'matchRoleId must be a valid role of the matched profile.',
+    NOT_OWN_SUGGESTION: 'suggestionId must be your own suggestion of the matched profile.'
+};
+
 const ADMIN_MATCHING_EXPORT_MESSAGES = {
     INVALID_RANGE: 'from and to must be dates (YYYY-MM-DD), with from not after to',
     SUMMARY_SUCCESS: 'Export summary fetched successfully',
     CHECKS_SUCCESS: 'Export checks finished',
-    FAILED: 'Error encountered while preparing the matching export'
+    FAILED: 'Error encountered while preparing the matching export',
+    KEY_MISSING: 'The matching export is not set up: MATCHING_EXPORT_KEY is missing on the server or shorter than 32 characters'
 };
 
 const ADMIN_INTRODUCTION_MESSAGES = {
@@ -1162,7 +1209,8 @@ module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAG
     DEAL_ROOM_OFFER_STATUS, VALUATION_TYPE, OFFER_CURRENCY, DEAL_ROOM_OFFER_MESSAGES,
     DEAL_ROOM_TERM_SHEET_MESSAGES, B2B_TERM_SHEET_EDITS_ENABLED, FAQ_MESSAGES, PERMISSIONS, USER_TYPES, USER_TYPE_VALUES, ADMIN_USER_TYPES,
     SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, ADMIN_SUBSCRIPTION_MESSAGES, SUBSCRIPTION_CONFIG, INVOICE_SELLER, NOTIFICATION_MESSAGES, NOTIFICATION_CONFIG,
-    ADMIN_INTRODUCTION_MESSAGES, ADMIN_MATCHING_EXPORT_MESSAGES,
+    ADMIN_INTRODUCTION_MESSAGES, ADMIN_MATCHING_EXPORT_MESSAGES, MATCHING_EVENT_MESSAGES,
+    EVENT_ACTORS, IRRELEVANT_REASONS, SUGGESTION_SURFACES, SUGGESTION_OUTCOMES, TRAINING_COLUMN_USES,
     DATA_TYPES, UNITS, ADMIN_CONFIG_MESSAGES, REDIS_BASE_KEYS, USER_SUSPENSION_MESSAGES,
     ADMIN_MANAGEMENT_MESSAGES, ADMIN_STATUS, ADMIN_ACTIVITY_ACTIONS, ADMIN_PERMISSION_KEYS, DASHBOARD_MESSAGES,
     ADMIN_PROFILE_MESSAGES, ROLE_SWITCH_MESSAGES, ADMIN_USER_DETAIL_MESSAGES, LOGIN_LOCKOUT_LIMITS,

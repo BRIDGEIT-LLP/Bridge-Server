@@ -2,13 +2,15 @@
 
 const crypto = require('crypto');
 const { sequelize } = require('../models');
-const { ALGORITHM_TYPES, MATCHING_EVENT_ACTIONS, EVENT_ACTORS } = require('../models/MatchingEvent');
+const { ALGORITHM_TYPES, MATCHING_EVENT_ACTIONS } = require('../models/MatchingEvent');
 const matchingSuggestionRepository = require('../repositories/matchingSuggestionRepository');
 const matchingEventRepository = require('../repositories/matchingEventRepository');
 const { snapshotProfile } = require('../matching/suggestionSnapshot');
 const { getPairWeights } = require('../matching/scoringService');
 const { stableId } = require('../utils/stableId');
 const { recordSaveFailure } = require('./matchingSaveFailures');
+const { SHOWN_REPEAT_MS } = require('../matching/matchingConfig');
+const { EVENT_ACTORS } = require('../utils/constant');
 
 const pairId = (userA, roleA, userB, roleB) => stableId('pair', ...[`${userA}:${roleA}`, `${userB}:${roleB}`].sort());
 
@@ -127,15 +129,20 @@ const eventFieldsFrom = (suggestion) => ({
     matchSector: suggestion.profile_snapshot?.candidate?.primary_sector?.[0] ?? null
 });
 
-/** Logs a showing and counts it on its suggestion, both or neither. */
+/** Same id for reports of one card in the same SHOWN_REPEAT_MS, so only the first is saved. For cards without a suggestion to count on. */
+const unlinkedShownId = ({ userId, userRoleId, matchProfileId, matchRoleId }) =>
+    stableId('shown', userId, userRoleId, matchProfileId, matchRoleId, Math.floor(Date.now() / SHOWN_REPEAT_MS));
+
+/** Logs a showing and counts it on its suggestion, both or neither. A quick repeat does neither. */
 const logShown = async ({ event, suggestion }) => {
     const shown = { ...event, action: MATCHING_EVENT_ACTIONS.SHOWN, actorType: EVENT_ACTORS.VIEWER };
     if (!suggestion) {
-        await matchingEventRepository.logMatchingEvent(shown);
+        await matchingEventRepository.logMatchingEvent({ ...shown, id: unlinkedShownId(event) });
         return;
     }
     await sequelize.transaction(async (transaction) => {
-        await matchingSuggestionRepository.recordShown(suggestion.id, { displayedPosition: event.displayedPosition, transaction });
+        const counted = await matchingSuggestionRepository.recordShown(suggestion.id, { displayedPosition: event.displayedPosition, transaction });
+        if (!counted) return;
         await matchingEventRepository.logMatchingEvent({ ...shown, ...eventFieldsFrom(suggestion) }, { transaction });
     });
 };
