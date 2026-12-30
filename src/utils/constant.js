@@ -661,6 +661,7 @@ const TRIAL_CONFIG_LOOKUP_KEYS = {
 const CONNECTION_MESSAGES = {
     REQUEST_SENT: 'Connection request sent successfully',
     CONNECTION_LIMIT_REACHED: 'Connection request limit reached for this billing period',
+    TRIAL_ENDED: 'Your free trial has ended. Become a member to send connection requests.',
     REQUEST_ACCEPTED: 'Connection request accepted',
     REQUEST_DECLINED: 'Connection request declined',
     REQUEST_DEFERRED: 'Connection request deferred',

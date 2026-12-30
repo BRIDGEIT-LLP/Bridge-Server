@@ -1,13 +1,43 @@
 'use strict';
 
 const { Op } = require('sequelize');
-const { UserSubscription, SubscriptionPlan, User, SubscriptionPaymentTransaction, SubscriptionAdminAction, CompanyUserRole, CompanyRoleMaster } = require('../models');
+const { UserSubscription, SubscriptionPlan, User, SubscriptionPaymentTransaction, SubscriptionAdminAction, CompanyUserRole, CompanyRoleMaster, SubscriptionHistory, sequelize } = require('../models');
+
+// Every write to user_subscription goes through one of the two helpers below, so
+// that a subscription_history row is saved with it, in the same transaction.
+const inTransaction = (transaction, work) => (transaction ? work(transaction) : sequelize.transaction(work));
+
+const recordHistory = (subscriptions, { changedBy, reason, transaction }) => SubscriptionHistory.bulkCreate(
+    subscriptions.map((s) => ({
+        user_subscription_id: s.id,
+        status: s.status,
+        plan_id: s.plan_id,
+        changed_by: changedBy ?? null,
+        reason
+    })),
+    { transaction }
+);
+
+const updateWithHistory = (values, where, { changedBy, reason, transaction } = {}) =>
+    inTransaction(transaction, async (t) => {
+        const [updatedCount, rows] = await UserSubscription.update(values, { where, transaction: t, returning: true });
+        if (updatedCount) await recordHistory(rows, { changedBy, reason, transaction: t });
+        return updatedCount;
+    });
 
 /**
  * Creates a new user_subscription row inside a sequelize transaction.
  */
-const createSubscription = async (subscriptionData, { transaction } = {}) => {
-    return await UserSubscription.create(subscriptionData, { transaction });
+const createSubscription = async (subscriptionData, { transaction, changedBy } = {}) => {
+    return await inTransaction(transaction, async (t) => {
+        const created = await UserSubscription.create(subscriptionData, { transaction: t });
+        await recordHistory([created], {
+            changedBy: changedBy ?? subscriptionData.created_by,
+            reason: 'Subscription created',
+            transaction: t
+        });
+        return created;
+    });
 };
 
 /**
@@ -74,21 +104,19 @@ const findCurrentSubscription = async (userId, companyId) => {
  * row per user+company after this runs. Runs inside the caller's transaction.
  */
 const cancelActiveSubscriptions = async (userId, companyId, cancelledById, { transaction } = {}) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             status: 'cancelled',
             updated_at: new Date(),
             updated_by: cancelledById
         },
         {
-            where: {
-                user_id: userId,
-                company_id: companyId,
-                status: { [Op.in]: ['active', 'trial', 'grace', 'suspended'] },
-                is_deleted: false
-            },
-            transaction
-        }
+            user_id: userId,
+            company_id: companyId,
+            status: { [Op.in]: ['active', 'trial', 'grace', 'suspended'] },
+            is_deleted: false
+        },
+        { changedBy: cancelledById, reason: 'Replaced by a new subscription', transaction }
     );
     return updatedCount;
 };
@@ -142,20 +170,18 @@ const findRestrictedSubscription = async (userId, companyId) => {
  * call running.
  */
 const markPendingSubscriptionCancelled = async (subscriptionId, cancelledById, { transaction } = {}) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             status: 'cancelled',
             updated_at: new Date(),
             updated_by: cancelledById
         },
         {
-            where: {
-                id: subscriptionId,
-                status: 'pending',
-                is_deleted: false
-            },
-            transaction
-        }
+            id: subscriptionId,
+            status: 'pending',
+            is_deleted: false
+        },
+        { changedBy: cancelledById, reason: 'Checkout not completed', transaction }
     );
     return updatedCount;
 };
@@ -175,7 +201,7 @@ const findSubscriptionById = async (subscriptionId, { transaction } = {}) => {
  * failure/grace tracking columns. Runs inside the caller's transaction.
  */
 const activateSubscription = async (subscriptionId, updatedById, { transaction } = {}) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             status: 'active',
             failed_attempt_count: 0,
@@ -183,10 +209,8 @@ const activateSubscription = async (subscriptionId, updatedById, { transaction }
             updated_at: new Date(),
             updated_by: updatedById
         },
-        {
-            where: { id: subscriptionId },
-            transaction
-        }
+        { id: subscriptionId },
+        { changedBy: updatedById, reason: 'Payment verified', transaction }
     );
     return updatedCount;
 };
@@ -196,14 +220,15 @@ const activateSubscription = async (subscriptionId, updatedById, { transaction }
  * access continues until end_date, no immediate cutoff, no prorated refund).
  */
 const setCancelAtPeriodEnd = async (subscriptionId, updatedById) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             cancel_at_period_end: true,
             auto_renew: false,
             updated_at: new Date(),
             updated_by: updatedById
         },
-        { where: { id: subscriptionId } }
+        { id: subscriptionId },
+        { changedBy: updatedById, reason: 'Cancellation requested' }
     );
     return updatedCount;
 };
@@ -214,14 +239,15 @@ const setCancelAtPeriodEnd = async (subscriptionId, updatedById) => {
  * 'active' (the period hasn't ended yet); the caller checks that first.
  */
 const clearCancelAtPeriodEnd = async (subscriptionId, updatedById) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             cancel_at_period_end: false,
             auto_renew: true,
             updated_at: new Date(),
             updated_by: updatedById
         },
-        { where: { id: subscriptionId } }
+        { id: subscriptionId },
+        { changedBy: updatedById, reason: 'Cancellation withdrawn' }
     );
     return updatedCount;
 };
@@ -250,14 +276,15 @@ const incrementFailedAttempt = async (subscriptionId, updatedById) => {
  * blocked until either a successful renewal or the scheduled job suspends it.
  */
 const setGracePeriod = async (subscriptionId, graceEndsAt, updatedById) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             status: 'grace',
             grace_period_ends_at: graceEndsAt,
             updated_at: new Date(),
             updated_by: updatedById
         },
-        { where: { id: subscriptionId } }
+        { id: subscriptionId },
+        { changedBy: updatedById, reason: 'Payment failed, grace period started' }
     );
     return updatedCount;
 };
@@ -268,7 +295,7 @@ const setGracePeriod = async (subscriptionId, graceEndsAt, updatedById) => {
  * current cycle simply runs longer, rather than minting a separate free
  * period to track.
  */
-const extendEndDate = async (subscriptionId, extraDays, { transaction } = {}) => {
+const extendEndDate = async (subscriptionId, extraDays, { transaction, updatedBy } = {}) => {
     const subscription = await UserSubscription.findOne({ where: { id: subscriptionId }, transaction });
     if (!subscription) return null;
     // Extends from max(now, current end_date), not blindly from the stored
@@ -281,9 +308,10 @@ const extendEndDate = async (subscriptionId, extraDays, { transaction } = {}) =>
     const base = subscription.end_date > now ? new Date(subscription.end_date) : now;
     const newEndDate = new Date(base);
     newEndDate.setDate(newEndDate.getDate() + extraDays);
-    await UserSubscription.update(
-        { end_date: newEndDate, updated_at: new Date() },
-        { where: { id: subscriptionId }, transaction }
+    await updateWithHistory(
+        { end_date: newEndDate, updated_at: new Date(), ...(updatedBy && { updated_by: updatedBy }) },
+        { id: subscriptionId },
+        { changedBy: updatedBy, reason: 'End date extended', transaction }
     );
     return newEndDate;
 };
@@ -410,12 +438,13 @@ const findExpiredGraceSubscriptions = async () => {
  * renewal back into 'suspended'.
  */
 const suspendSubscription = async (subscriptionId) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         {
             status: 'suspended',
             updated_at: new Date()
         },
-        { where: { id: subscriptionId, status: 'grace' } }
+        { id: subscriptionId, status: 'grace' },
+        { reason: 'Grace period ended' }
     );
     return updatedCount;
 };
@@ -447,9 +476,10 @@ const findEndedSubscriptions = async () => {
  * this a no-op instead of expiring a subscription the user just paid for.
  */
 const expireSubscription = async (subscriptionId) => {
-    const [updatedCount] = await UserSubscription.update(
+    const updatedCount = await updateWithHistory(
         { status: 'expired', updated_at: new Date() },
-        { where: { id: subscriptionId, status: { [Op.in]: ['active', 'trial'] } } }
+        { id: subscriptionId, status: { [Op.in]: ['active', 'trial'] } },
+        { reason: 'End date reached' }
     );
     return updatedCount;
 };

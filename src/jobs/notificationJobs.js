@@ -52,7 +52,8 @@ const sendAiMatchPreviews = async () => {
                 const result = await matchingService.getMatches(userId, roleCode);
                 const matchCount = result.success ? (result.data?.matches?.length ?? 0) : 0;
                 if (matchCount > 0) {
-                    await notificationEvents.aiMatchPreview({ userId, companyId, matchCount, dayKey });
+                    // AI-match preview notification is turned off for now.
+                    // await notificationEvents.aiMatchPreview({ userId, companyId, matchCount, dayKey });
                 }
             } catch (rowError) {
                 errorLogger.error(rowError);

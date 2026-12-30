@@ -47,9 +47,18 @@ const getMatches = async (profileId, userRole, scope = 'flexible') => {
         const hasActiveSubscription = subscriptionResult.data ? true : false;
         const subscriptionStartDate = subscriptionResult.data?.start_date ?? null;
 
-        // Step 3: Window + used count. Epoch is subscription start_date when subscribed,
-        // otherwise user.created_at (resolved inside getConnectionBillingWindow).
-        const windowResult = await connectionService.getConnectionBillingWindow(userId, subscriptionStartDate);
+        let trial = null;
+        if (!hasActiveSubscription) {
+            const trialResult = await subscriptionService.findRunningTrialSubscription(sourceProfile.company_id, userId);
+            if (!trialResult.success) {
+                return ServiceResponse.error({ message: trialResult.message, statusCode: trialResult.statusCode });
+            }
+            trial = trialResult.data;
+        }
+
+        // Step 3: Window + used count. The window is the trial's own dates during a trial,
+        // and monthly from the subscription start_date when subscribed.
+        const windowResult = await connectionService.getConnectionBillingWindow(userId, subscriptionStartDate, trial);
         if (!windowResult.success) {
             return ServiceResponse.error({ message: windowResult.message, statusCode: windowResult.statusCode });
         }
@@ -59,10 +68,11 @@ const getMatches = async (profileId, userRole, scope = 'flexible') => {
         if (!requestCountResult.success) {
             return ServiceResponse.error({ message: requestCountResult.message, statusCode: requestCountResult.statusCode });
         }
-        const requestsSentInWindow = requestCountResult.data.count;
+        const requestCount = requestCountResult.data.count;
 
-        // Step 4: Determine the request limit (premium vs free) and requests remaining
-        const requestLimit = await connectionService.getConnectionRequestLimit(userId, hasActiveSubscription);
+        // Step 4: Determine the request limit (premium, trial or none) and requests remaining
+        const requestLimit = await connectionService.getConnectionRequestLimit(userId, hasActiveSubscription, Boolean(trial));
+        const requestsSentInWindow = requestLimit === 0 ? 0 : requestCount;
         const requestsRemaining = Math.max(requestLimit - requestsSentInWindow, 0);
 
         // Step 5: Fetch all candidate profiles (excluding user+role combos already connected)

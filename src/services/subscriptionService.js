@@ -104,7 +104,7 @@ const getPlans = async () => {
  * leaving an unaudited activation if the audit insert fails afterward. When
  * omitted, behaves exactly as before: owns and commits its own transaction.
  */
-const selectPlan = async ({ planId, userId, companyId }, { transaction: externalTransaction } = {}) => {
+const selectPlan = async ({ planId, userId, companyId }, { transaction: externalTransaction, changedBy = userId } = {}) => {
     const transaction = externalTransaction ?? await sequelize.transaction();
     const ownsTransaction = !externalTransaction;
     try {
@@ -118,7 +118,7 @@ const selectPlan = async ({ planId, userId, companyId }, { transaction: external
         }
 
         // Cancel any currently active subscription for this user+company
-        await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, userId, { transaction });
+        await subscriptionRepository.cancelActiveSubscriptions(userId, companyId, changedBy, { transaction });
 
         const startDate = new Date();
         const endDate = addDays(startDate, plan.validity_days);
@@ -139,7 +139,7 @@ const selectPlan = async ({ planId, userId, companyId }, { transaction: external
                 created_by: userId,
                 created_at: new Date()
             },
-            { transaction }
+            { transaction, changedBy }
         );
 
         if (ownsTransaction) await transaction.commit();
@@ -220,6 +220,27 @@ const findActivePrememiumSubscription = async (companyId, userId) => {
         const userPremiumSubscription = await subscriptoinRepository.findActivePrememiumSubscription(companyId, userId);
         return ServiceResponse.success({
             data: userPremiumSubscription,
+            message: SUBSCRIPTION_MESSAGES.SUBSCRIPTION_FETCH_SUCCESS,
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        return ServiceResponse.error({
+            message: SUBSCRIPTION_MESSAGES.SUBSCRIPTION_FETCH_FAILED,
+            statusCode: 500
+        });
+    }
+};
+
+/**
+ * The user's trial if it is still running, otherwise null. Without a running
+ * trial or an active subscription, no connection requests can be sent.
+ */
+const findRunningTrialSubscription = async (companyId, userId) => {
+    try {
+        const trial = await subscriptoinRepository.findRunningTrialSubscription(companyId, userId);
+        return ServiceResponse.success({
+            data: trial,
             message: SUBSCRIPTION_MESSAGES.SUBSCRIPTION_FETCH_SUCCESS,
             statusCode: 200
         });
@@ -450,7 +471,7 @@ const applyOwnPendingReferralCreditAsReferrer = async (userId, companyId, subscr
  * company that's already a paying/past member) so a trial is never
  * stapled onto real subscription history.
  */
-const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction }) => {
+const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction, changedBy }) => {
     const alreadyHasSubscription = await subscriptionRepository.hasAnySubscription(userId, companyId, { transaction });
     if (alreadyHasSubscription) return null;
 
@@ -481,7 +502,7 @@ const createTrialOnApproval = async ({ userId, companyId, trialDays, transaction
             created_by: userId,
             created_at: new Date()
         },
-        { transaction }
+        { transaction, changedBy }
     );
 };
 
@@ -1593,6 +1614,7 @@ module.exports = {
     selectPlan,
     getUserSubscription,
     findActivePrememiumSubscription,
+    findRunningTrialSubscription,
     createCheckoutOrder,
     verifyCheckoutPayment,
     markCheckoutFailed,

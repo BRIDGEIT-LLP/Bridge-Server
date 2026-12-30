@@ -112,13 +112,15 @@ const createKycInfo = async (records, { roleCode, draft = false } = {}) => {
             if (existing) {
                 saved.push(await kycInfoRepository.updateKycRecord(
                     existing.id,
-                    { ...record, rejection_reason: null, verified_at: null, verified_by: null },
+                    { ...record, rejection_reason: null, verified_at: null, verified_by: null, updated_by: record.user_id },
                     { transaction }
                 ));
             } else {
-                saved.push(await kycInfoRepository.createKycRecord(record, { transaction }));
+                saved.push(await kycInfoRepository.createKycRecord({ ...record, created_by: record.user_id }, { transaction }));
             }
         }
+
+        if (!draft) await kycInfoRepository.recordSubmission(saved, { transaction });
 
         // Clear the company-level rejection so a resubmission goes back into the review
         // queue — without this the user stays on the "Verification Unsuccessful" screen.
@@ -132,7 +134,7 @@ const createKycInfo = async (records, { roleCode, draft = false } = {}) => {
             await companyRepository.updateKycStatus(
                 companyId,
                 { isKycVerified: false, status: KYC_STATUS.PENDING, rejectionReason: null },
-                { transaction }
+                { transaction, updatedBy: normalized[0].user_id }
             );
         }
 
@@ -151,7 +153,7 @@ const createKycInfo = async (records, { roleCode, draft = false } = {}) => {
             const requiredDocs = KYC_REQUIRED_DOCS[roleCode] || DEFAULT_REQUIRED_DOCS;
             const hasAllRequiredDocs = requiredDocs.every(type => uploadedTypes.has(type));
             if (hasAllRequiredDocs) {
-                await companyRepository.markKycUploaded(companyId, { transaction });
+                await companyRepository.markKycUploaded(companyId, { transaction, updatedBy: normalized[0].user_id });
                 submittedForReview = true;
             }
         }
@@ -542,7 +544,7 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
         const updatedCompany = await companyRepository.updateKycStatus(
             companyId,
             { isKycVerified, status, rejectionReason: reason },
-            { transaction }
+            { transaction, updatedBy: adminId }
         );
 
         let kycRejectionCount = existingCompany.kyc_rejection_count ?? 0;
@@ -552,7 +554,7 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
         if (action === 'reject' && existingCompany.kyc_status !== KYC_STATUS.REJECTED) {
             // Only a transition into Rejected is a new strike — re-submitting the same
             // rejection (double click, retry) must not burn another attempt.
-            const counted = await companyRepository.incrementKycRejectionCount(companyId, { transaction });
+            const counted = await companyRepository.incrementKycRejectionCount(companyId, { transaction, updatedBy: adminId });
             kycRejectionCount = counted.kyc_rejection_count;
 
             if (kycRejectionCount >= rejectionLimit) {
@@ -605,7 +607,8 @@ const updateReviewStatus = async ({ companyId, action, rejectionReason, adminId 
                 userId,
                 companyId,
                 trialDays: allowedFreeTrialDays,
-                transaction
+                transaction,
+                changedBy: adminId
             });
         }
 

@@ -37,6 +37,10 @@ jest.mock('../../services/subscriptionService', () => ({
     findActivePrememiumSubscription: jest.fn().mockResolvedValue({
         success: true,
         data: null
+    }),
+    findRunningTrialSubscription: jest.fn().mockResolvedValue({
+        success: true,
+        data: { start_date: '2026-01-01', end_date: '2026-01-08' }
     })
 }));
 
@@ -367,7 +371,7 @@ describe('MatchingService — getMatches()', () => {
 
         const result = await matchingService.getMatches(STARTUP_USER_ID, 'STARTUP');
 
-        expect(connectionService.getConnectionBillingWindow).toHaveBeenCalledWith(STARTUP_USER_ID, null);
+        expect(connectionService.getConnectionBillingWindow).toHaveBeenCalledWith(STARTUP_USER_ID, null, { start_date: '2026-01-01', end_date: '2026-01-08' });
         expect(result.data.requestLimit).toBe(3);
         expect(result.data.requestsRemaining).toBe(2);
     });
@@ -383,7 +387,7 @@ describe('MatchingService — getMatches()', () => {
 
         const result = await matchingService.getMatches(STARTUP_USER_ID, 'STARTUP');
 
-        expect(connectionService.getConnectionBillingWindow).toHaveBeenCalledWith(STARTUP_USER_ID, '11 Sep 2026');
+        expect(connectionService.getConnectionBillingWindow).toHaveBeenCalledWith(STARTUP_USER_ID, '11 Sep 2026', null);
         expect(result.data.requestLimit).toBe(50);
         expect(result.data.requestsRemaining).toBe(40);
     });
