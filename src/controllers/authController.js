@@ -294,8 +294,13 @@ const verifyPan = async (req, res) => {
                 statusCode: panVerifyRes.statusCode || 400
             });
         }
+        // Drop verificationDetails: it's SurePass's raw PAN Advanced payload (includes DOB-match
+        // and Aadhaar-seeding status), stored server-side in kyc_info for admin review already —
+        // the browser never reads it (see Bridge-Web's VerifyPanResponse), so there's no reason
+        // to send this extra PII over the wire.
+        const { verified, realOutcome, registeredName } = panVerifyRes.data || {};
         return HttpResponse.success(res, {
-            data: panVerifyRes.data,
+            data: { verified, realOutcome, registeredName },
             message: panVerifyRes.message || PAN_MESSAGES.VERIFY_SUCCESS,
             statusCode: 200
         });
