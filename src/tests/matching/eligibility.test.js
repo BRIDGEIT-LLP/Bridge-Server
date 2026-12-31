@@ -1,6 +1,6 @@
 'use strict';
 
-const { isEligible, canConnect, getConnectableRoles, filterEligibleCandidates } = require('../../matching/eligibilityService');
+const { isEligible, canConnect, filterEligibleCandidates } = require('../../matching/eligibilityService');
 
 describe('EligibilityService', () => {
 
@@ -11,7 +11,7 @@ describe('EligibilityService', () => {
             expect(isEligible('STARTUP', 'INVESTOR')).toBe(true);
         });
 
-        test('STARTUP → B2B is not a matching pair (search/connect still allows it)', () => {
+        test('STARTUP → B2B is not a matching pair (connect still allows it)', () => {
             expect(isEligible('STARTUP', 'B2B')).toBe(false);
         });
 
@@ -19,7 +19,7 @@ describe('EligibilityService', () => {
             expect(isEligible('INVESTOR', 'STARTUP')).toBe(true);
         });
 
-        test('B2B → STARTUP is not a matching pair (search/connect still allows it)', () => {
+        test('B2B → STARTUP is not a matching pair', () => {
             expect(isEligible('B2B', 'STARTUP')).toBe(false);
         });
 
@@ -66,32 +66,28 @@ describe('EligibilityService', () => {
         });
     });
 
-    describe('canConnect() / getConnectableRoles()', () => {
+    describe('canConnect()', () => {
         test('STARTUP can connect to INVESTOR and B2B', () => {
             expect(canConnect('STARTUP', 'INVESTOR')).toBe(true);
             expect(canConnect('STARTUP', 'B2B')).toBe(true);
             expect(canConnect('STARTUP', 'STARTUP')).toBe(false);
-            expect(getConnectableRoles('STARTUP')).toEqual(['INVESTOR', 'B2B']);
         });
 
-        test('INVESTOR can connect only to STARTUP', () => {
+        test('INVESTOR can connect to STARTUP and INVESTOR', () => {
             expect(canConnect('INVESTOR', 'STARTUP')).toBe(true);
-            expect(canConnect('INVESTOR', 'INVESTOR')).toBe(false);
+            expect(canConnect('INVESTOR', 'INVESTOR')).toBe(true);
             expect(canConnect('INVESTOR', 'B2B')).toBe(false);
-            expect(getConnectableRoles('INVESTOR')).toEqual(['STARTUP']);
         });
 
-        test('B2B can connect to STARTUP and B2B', () => {
-            expect(canConnect('B2B', 'STARTUP')).toBe(true);
+        test('B2B can connect only to B2B', () => {
+            expect(canConnect('B2B', 'STARTUP')).toBe(false);
             expect(canConnect('B2B', 'B2B')).toBe(true);
             expect(canConnect('B2B', 'INVESTOR')).toBe(false);
-            expect(getConnectableRoles('B2B')).toEqual(['STARTUP', 'B2B']);
         });
 
-        test('returns false / empty when roles are missing', () => {
+        test('returns false when roles are missing', () => {
             expect(canConnect(null, 'INVESTOR')).toBe(false);
             expect(canConnect('STARTUP', null)).toBe(false);
-            expect(getConnectableRoles(null)).toEqual([]);
         });
     });
 

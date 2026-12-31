@@ -23,14 +23,15 @@ const ELIGIBLE_ROLE_PAIRS = [
     { source: 'B2B', target: 'B2B' },
 ];
 
-// Who search may show, and who POST /connections may create a row for.
-// Broader than matching: a Startup can find/connect to a B2B even if the
+// Who POST /connections may create a row for (universal search is not filtered by role).
+// Broader than matching: a Startup can connect to a B2B even if the
 // matching engine does not recommend that pair.
 const CONNECTABLE_ROLE_PAIRS = [
     { source: 'STARTUP', target: 'INVESTOR' },
     { source: 'STARTUP', target: 'B2B' },
     { source: 'INVESTOR', target: 'STARTUP' },
-    { source: 'B2B', target: 'STARTUP' },
+    { source: 'INVESTOR', target: 'INVESTOR' },
+    // { source: 'B2B', target: 'STARTUP' },
     { source: 'B2B', target: 'B2B' },
 ];
 

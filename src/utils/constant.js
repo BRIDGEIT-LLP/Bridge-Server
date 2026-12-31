@@ -351,7 +351,8 @@ const REDIRECT_ROUTES = {
         DASHBOARD: '/dashboard',
         CONNECTIONS: '/dashboard/connections',
         DEAL_ROOM: '/dashboard/deal-room',
-        EXPLORE: '/dashboard/explore'
+        EXPLORE: '/dashboard/explore',
+        SUBSCRIPTION: '/dashboard/subscription'
     },
     AUTH: {
         LOGIN: '/login'

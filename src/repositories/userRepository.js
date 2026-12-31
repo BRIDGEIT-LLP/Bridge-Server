@@ -308,7 +308,7 @@ const getUserKycDocs = async () => {
     );
 };
 
-const searchUsers = async (searchQuery, searchableRoles = [], excludeUserId, viewerUserId, viewerRoleId) => {
+const searchUsers = async (searchQuery, excludeUserId, viewerUserId, viewerRoleId) => {
     const words = [...new Set(searchQuery.trim().split(/\s+/).filter(Boolean))];
 
     const replacements = {};
@@ -317,12 +317,6 @@ const searchUsers = async (searchQuery, searchableRoles = [], excludeUserId, vie
         replacements[key] = `%${word.replace(/[%_\\]/g, '\\$&')}%`;
         return `(c.company_email ILIKE :${key} ESCAPE '\\' OR u.first_name ILIKE :${key} ESCAPE '\\' OR u.last_name ILIKE :${key} ESCAPE '\\' OR c.company_name ILIKE :${key} ESCAPE '\\')`;
     }).join(' OR ');
-
-    let roleFilter = '';
-    if (Array.isArray(searchableRoles) && searchableRoles.length > 0) {
-        replacements.searchableRoles = searchableRoles;
-        roleFilter = 'AND crm.role_code IN (:searchableRoles)';
-    }
 
     let excludeFilter = '';
     if (excludeUserId) {
@@ -404,7 +398,6 @@ const searchUsers = async (searchQuery, searchableRoles = [], excludeUserId, vie
                 ELSE :investorDocCount
             END
             AND (${wordConditions})
-            ${roleFilter}
             ${excludeFilter}
         ORDER BY u.first_name ASC`,
         {

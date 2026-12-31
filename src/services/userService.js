@@ -11,7 +11,6 @@ const gstVerificationService = require('./gstVerificationService');
 const cinVerificationService = require('./cinVerificationService');
 const { USER_MESSAGES, KYC_MESSAGES, GST_MESSAGES, CIN_MESSAGES, DRAFT_MESSAGES, CONNECTION_STATUS, KYC_STATUS, KYC_DOC_TYPES, KYC_DOC_SPECS, VERIFICATION_STATUS } = require('../utils/constant');
 const { decrypt } = require('../utils/encryption');
-const { getConnectableRoles } = require('../matching/eligibilityService');
 const emailBlockService = require('./emailBlockService');
 const profileHistoryService = require('./profileHistoryService');
 
@@ -134,10 +133,10 @@ const getSwitchedRoleUsers = async () => {
     }
 };
 
-const searchUsers = async (searchQuery, roleCode, excludeUserId, viewerRoleId) => {
+// Universal search lists every role. Who may send a connection request is checked separately.
+const searchUsers = async (searchQuery, excludeUserId, viewerRoleId) => {
     try {
-        const searchableRoles = getConnectableRoles(roleCode);
-        const users = await userRepository.searchUsers(searchQuery, searchableRoles, excludeUserId, excludeUserId, viewerRoleId);
+        const users = await userRepository.searchUsers(searchQuery, excludeUserId, excludeUserId, viewerRoleId);
         return ServiceResponse.success({ message: USER_MESSAGES.SEARCH_SUCCESS, data: users, statusCode: 200 });
     } catch (error) {
         errorLogger.error(error);

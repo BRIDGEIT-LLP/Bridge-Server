@@ -285,5 +285,28 @@ If you need any assistance, please contact our support team.
 
 Best regards,
 Team Bridge',
- 'Placeholders: {{userName}}, {{profileUrl}}. Sent once when both email and mobile OTPs are verified during registration.', false, now())
+ 'Placeholders: {{userName}}, {{profileUrl}}. Sent once when both email and mobile OTPs are verified during registration.', false, now()),
+('SUBSCRIPTION_PAYMENT_FAILED',
+ 'Payment Unsuccessful – Bridge Subscription',
+ '<p>Dear {{userName}},</p>
+<p>We were unable to process your payment for your Bridge subscription.</p>
+<p>Payment Amount: {{amount}}<br>Transaction Reference: {{transactionId}}<br>Reason: {{failureReason}}</p>
+<p>Please check your payment details and try again. If the amount has already been deducted, please contact our support team for assistance.</p>
+<p><a href="{{paymentUrl}}">Retry Payment</a></p>
+<p>Best regards,<br>Team Bridge</p>',
+ 'Dear {{userName}},
+
+We were unable to process your payment for your Bridge subscription.
+
+Payment Amount: {{amount}}
+Transaction Reference: {{transactionId}}
+Reason: {{failureReason}}
+
+Please check your payment details and try again. If the amount has already been deducted, please contact our support team for assistance.
+
+Retry Payment: {{paymentUrl}}
+
+Best regards,
+Team Bridge',
+ 'Placeholders: {{userName}}, {{amount}}, {{transactionId}}, {{failureReason}}, {{paymentUrl}}. Sent when a subscription payment fails.', false, now())
 ON CONFLICT (template_key) WHERE is_deleted = false DO NOTHING;

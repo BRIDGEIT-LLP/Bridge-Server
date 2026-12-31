@@ -1,5 +1,6 @@
 'use strict';
 
+jest.mock('../../services/otp.service', () => ({ sendTemplatedEmail: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../models', () => ({ sequelize: { transaction: jest.fn() } }));
 jest.mock('../../repositories/subscriptionPlanRepository', () => ({}));
 jest.mock('../../repositories/subscriptionRepository', () => ({
