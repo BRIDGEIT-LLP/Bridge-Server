@@ -272,6 +272,8 @@ const buildKycRecords = async ({ userId, companyId, roleId, roleCode, payload, d
 
         let number = typeof doc.number === 'string' ? doc.number.trim() : '';
         if (type === 'AADHAAR') {
+            // SurePass verification is switched off for now (Aadhaar numbers are going away from
+            // the product) — format check only, same as before that feature existed.
             if (!AADHAAR_PATTERN.test(number)) {
                 return ServiceResponse.error({ message: KYC_MESSAGES.NUMBER_INVALID(type), statusCode: 400 });
             }
