@@ -7,9 +7,10 @@ const tokenService = require('../services/tokenService');
 const emailBlockService = require('../services/emailBlockService');
 const gstVerificationService = require('../services/gstVerificationService');
 const cinVerificationService = require('../services/cinVerificationService');
+const panVerificationService = require('../services/panVerificationService');
 const userRepository = require('../repositories/userRepository');
 const companyRepository = require('../repositories/companyRepository');
-const { OTP_MESSAGES, OTP_PURPOSE, AUTH_MESSAGES, CHANNEL_TYPE, REGISTRATION_MESSAGES, USER_MESSAGES, LOGIN_MESSAGES, REDIRECT_ROUTES, TOKEN_TYPES, USER_TYPES, KYC_STATUS, ROLE_SWITCH_MESSAGES, GST_MESSAGES, CIN_MESSAGES, EMAIL_BLOCK_MESSAGES, BLOCK_REASONS, DRAFT_STEP_ROUTES, EMAIL_TEMPLATE_KEYS } = require('../utils/constant');
+const { OTP_MESSAGES, OTP_PURPOSE, AUTH_MESSAGES, CHANNEL_TYPE, REGISTRATION_MESSAGES, USER_MESSAGES, LOGIN_MESSAGES, REDIRECT_ROUTES, TOKEN_TYPES, USER_TYPES, KYC_STATUS, ROLE_SWITCH_MESSAGES, GST_MESSAGES, CIN_MESSAGES, PAN_MESSAGES, EMAIL_BLOCK_MESSAGES, BLOCK_REASONS, DRAFT_STEP_ROUTES, EMAIL_TEMPLATE_KEYS } = require('../utils/constant');
 const HttpResponse = require('../utils/HttpResponse');
 const { maskPhone, maskEmail } = require('../utils/Helper');
 const { COOKIE_NAMES, cookieOptions, clearCookieOptions } = require('../utils/token');
@@ -201,18 +202,31 @@ const companyRegistration = async (req, res, next) => {
 //  POST /api/v1/auth/verify-gst
 // Called by the frontend as soon as the user finishes typing a GSTIN (on field blur),
 // ahead of the full registration submit, so it can show a live ✓ Verified / error toast.
+// Same dev-phase allowlist gate as businessCheckService.js — calling verifyGstSurepass
+// directly here would bill SurePass's paid production endpoint for every blur event
+// regardless of ALLOWED_GST_NO, and would forward its hardcoded-fallback "verified"
+// result to the client on a real SurePass failure.
 const verifyGst = async (req, res) => {
     try {
         const { gstin } = req.body;
-        const gstVerifyRes = await gstVerificationService.verifyGstSurepass(gstin);
+        const gstVerifyRes = (await gstVerificationService.maybeVerifyGstSurepass(gstin)) || await gstVerificationService.verifyGst(gstin);
         if (!gstVerifyRes.success) {
             return HttpResponse.error(res, {
                 message: gstVerifyRes.message || GST_MESSAGES.VERIFY_FAILED,
                 statusCode: gstVerifyRes.statusCode || 400
             });
         }
+        // On a genuine failure (sandbox/SurePass down, timeout, rejected) both verifyGst and
+        // verifyGstSurepass still resolve `success` so registration is never blocked by a vendor
+        // outage — but their fallback data is a fixed fixture, not this GSTIN's real registered
+        // name/status. Drop those fields rather than let the client display fabricated GST
+        // details as if they were real (same realOutcome-gated treatment businessCheckService
+        // already applies before persisting anything).
+        const data = gstVerifyRes.data?.realOutcome === 'passed'
+            ? gstVerifyRes.data
+            : { ...gstVerifyRes.data, legalName: null, tradeName: null, status: null, pan: null, businessNature: null, stateName: null, registrationDate: null };
         return HttpResponse.success(res, {
-            data: gstVerifyRes.data,
+            data,
             message: gstVerifyRes.message || GST_MESSAGES.VERIFY_SUCCESS,
             statusCode: 200
         });
@@ -227,12 +241,12 @@ const verifyGst = async (req, res) => {
 };
 
 //  POST /api/v1/auth/verify-cin
-// Mirrors verifyGst above. Currently backed by a fixed mock response pending a
-// real CIN verification API (see cinVerificationService.js).
+// Mirrors verifyGst above — same dev-phase allowlist gate as businessCheckService.js
+// (see cinVerificationService.maybeVerifyCinSurepass).
 const verifyCin = async (req, res) => {
     try {
         const { cin } = req.body;
-        const cinVerifyRes = await cinVerificationService.verifyCin(cin);
+        const cinVerifyRes = (await cinVerificationService.maybeVerifyCinSurepass(cin)) || await cinVerificationService.verifyCin(cin);
         if (!cinVerifyRes.success) {
             return HttpResponse.error(res, {
                 message: cinVerifyRes.message || CIN_MESSAGES.VERIFY_FAILED,
@@ -254,6 +268,51 @@ const verifyCin = async (req, res) => {
     }
 };
 
+//  POST /api/v1/auth/verify-pan
+// Mirrors verifyGst/verifyCin above (App Design S03 — PAN is checked live with an inline
+// result, same as CIN/GSTIN). Same dev-phase allowlist gate as businessCheckService.js (see
+// panVerificationService.maybeVerifyPan). A PAN not on the allowlist never reaches SurePass —
+// it's reported back as format-valid and pending review, same state saveBusinessCheck already
+// leaves it in, so this never blocks registration for anyone outside the allowlist.
+const verifyPan = async (req, res) => {
+    try {
+        const { pan } = req.body;
+        const user = await userRepository.getUserById(req.userId);
+        const declaredName = user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null;
+
+        const panVerifyRes = await panVerificationService.maybeVerifyPan(pan, declaredName);
+        if (!panVerifyRes) {
+            return HttpResponse.success(res, {
+                data: { verified: true, realOutcome: 'waiting', registeredName: null },
+                message: 'PAN format is valid. It will be verified during review.',
+                statusCode: 200
+            });
+        }
+        if (!panVerifyRes.success) {
+            return HttpResponse.error(res, {
+                message: panVerifyRes.message || PAN_MESSAGES.VERIFY_FAILED,
+                statusCode: panVerifyRes.statusCode || 400
+            });
+        }
+        // Drop verificationDetails: it's SurePass's raw PAN Advanced payload (includes DOB-match
+        // and Aadhaar-seeding status), stored server-side in kyc_info for admin review already —
+        // the browser never reads it (see Bridge-Web's VerifyPanResponse), so there's no reason
+        // to send this extra PII over the wire.
+        const { verified, realOutcome, registeredName } = panVerifyRes.data || {};
+        return HttpResponse.success(res, {
+            data: { verified, realOutcome, registeredName },
+            message: panVerifyRes.message || PAN_MESSAGES.VERIFY_SUCCESS,
+            statusCode: 200
+        });
+    } catch (error) {
+        errorLogger.error(error);
+        console.error(error);
+        return HttpResponse.error(res, {
+            message: PAN_MESSAGES.VERIFICATION_SERVICE_ERROR,
+            statusCode: 500
+        });
+    }
+};
 
 //  POST /api/v1/auth/verify-otp
 const verifyOtp = async (req, res, next) => {
@@ -1176,6 +1235,7 @@ module.exports = {
     companyRegistration,
     verifyGst,
     verifyCin,
+    verifyPan,
     verifyOtp,
     resendOtp,
     updateContact,

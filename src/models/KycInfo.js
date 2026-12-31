@@ -98,6 +98,44 @@ module.exports = (sequelize) => {
             defaultValue: 'pending'
         },
 
+        // Third-party (SurePass) verification result for this document's number — set by
+        // panVerificationService (Aadhaar verification is switched off for now). Values are VERIFICATION_STATUS
+        // ('not_needed' | 'waiting' | 'passed' | 'failed' | 'check'), same convention as
+        // company.gst_verification_status / mca_verification_status. Stays 'waiting' for a
+        // number that isn't on the relevant ALLOWED_*_NO allowlist yet (see .env) or for
+        // document types that never get this check (e.g. PITCH_DECK).
+        verification_status: {
+            type: DataTypes.STRING,
+            allowNull: true,
+            defaultValue: 'waiting'
+        },
+        // Full raw response body from the SurePass call, for admin/debugging reference.
+        verification_details: {
+            type: DataTypes.JSONB,
+            allowNull: true
+        },
+        // The name SurePass's lookup returned for this document (PAN only — Aadhaar's
+        // lightweight validation returns no personal data).
+        registered_name: {
+            type: DataTypes.STRING,
+            allowNull: true
+        },
+        // Whether registered_name matches this user's declared name (first_name + last_name).
+        // Mirrors company.name_match_status/note, scoped to this individual document instead
+        // of the company — set only for PAN; non-blocking, surfaced in the admin review queue.
+        name_match_status: {
+            type: DataTypes.STRING,
+            allowNull: true,
+            defaultValue: 'waiting'
+        },
+        // TEXT, not STRING: the note embeds up to two full names plus template wording, which
+        // can exceed STRING's 255-char limit and otherwise error the save for a legitimately
+        // long company/legal name.
+        name_match_note: {
+            type: DataTypes.TEXT,
+            allowNull: true
+        },
+
         rejection_reason: {
             type: DataTypes.STRING,
             allowNull: true

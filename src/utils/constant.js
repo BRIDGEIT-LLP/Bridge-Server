@@ -42,6 +42,20 @@ const CIN_MESSAGES = {
     ALREADY_SET: 'CIN Number cannot be changed once it has been saved.'
 };
 
+const AADHAAR_MESSAGES = {
+    INVALID_FORMAT: 'aadhaar number must be a valid 12-digit number',
+    VERIFY_SUCCESS: 'Aadhaar number verified successfully',
+    VERIFY_FAILED: 'Aadhaar number could not be verified. Please check the number and try again.',
+    VERIFICATION_SERVICE_ERROR: 'Error encountered while verifying the Aadhaar number. Please try again.'
+};
+
+const PAN_MESSAGES = {
+    INVALID_FORMAT: 'pan must be a valid 10-character PAN (e.g. ABCDE1234F)',
+    VERIFY_SUCCESS: 'PAN verified successfully',
+    VERIFY_FAILED: 'PAN could not be verified. Please check the number and try again.',
+    VERIFICATION_SERVICE_ERROR: 'Error encountered while verifying PAN. Please try again.'
+};
+
 const BUSINESS_CHECK_MESSAGES = {
     SAVED: 'Business details saved successfully',
     FETCHED: 'Business details fetched successfully',
@@ -1119,12 +1133,11 @@ const REDIS_BASE_KEYS = {
     CONFIG_TRIAL_CONFIG: 'config:trial_config',
     SUSPENDED_USERS_HASH: 'suspended_users',
     SUSPENDED_ADMINS_HASH: 'suspended_admins',
-    SANDBOX_GST_TOKEN: 'sandbox_gst:access_token',
-    SANDBOX_MCA_TOKEN: 'sandbox_mca:access_token'
+    SANDBOX_GST_TOKEN: 'sandbox_gst:access_token'
 };
 
 module.exports = { OTP_MESSAGES, OTP_PURPOSE, REGISTRATION_MESSAGES, AUTH_MESSAGES, ROLE_FIELD_METADATA_MESSAGES,
-    DRAFT_STEPS, DRAFT_STEP_ROUTES, DRAFT_MESSAGES, USER_MESSAGES, S3_FILE_TYPE, KYC_DOC_TYPES, KYC_REQUIRED_DOCS, KYC_COMPANY_NUMBER_FIELD, KYC_DOC_SPECS, KYC_DOC_LABEL_OVERRIDES, KYC_MESSAGES, GST_MESSAGES, CIN_MESSAGES, BUSINESS_CHECK_MESSAGES,
+    DRAFT_STEPS, DRAFT_STEP_ROUTES, DRAFT_MESSAGES, USER_MESSAGES, S3_FILE_TYPE, KYC_DOC_TYPES, KYC_REQUIRED_DOCS, KYC_COMPANY_NUMBER_FIELD, KYC_DOC_SPECS, KYC_DOC_LABEL_OVERRIDES, KYC_MESSAGES, GST_MESSAGES, CIN_MESSAGES, AADHAAR_MESSAGES, PAN_MESSAGES, BUSINESS_CHECK_MESSAGES,
     ENCRYPT_DECRYPT_MESSAGES, DEFAULT_KYC_VERIFICATION_APPROVAL_TIME,
     KYC_STATUS, CHANNEL_TYPE, EMAIL_PROVIDERS, DEFAULT_EMAIL_PROVIDER, DEFAULT_EMAIL_FROM_NAME, EMAIL_TEMPLATE_KEYS, LOGIN_MESSAGES, REDIRECT_ROUTES, ADMIN_MESSAGES,
     ROLES, MATCHING_MESSAGES, TOKEN_TYPES, CONNECTION_STATUS, CONNECTION_MESSAGES,
