@@ -197,7 +197,13 @@ const saveBusinessCheck = async ({ userId, companyId, roleId, role, body, draft 
                 verification_status: statusForOutcome(panVerifyRes.data.realOutcome),
                 registered_name: registeredName,
                 verification_details: panVerifyRes.data.verificationDetails,
-                ...(nameMatch.status ? { name_match_status: nameMatch.status, name_match_note: nameMatch.note } : {})
+                // panVerifyRes is only set when the PAN changed, so any name-match data already
+                // on record belongs to the OLD PAN — reset to 'waiting' unless this fresh
+                // comparison produced a genuine result (a SurePass outage/rejection here would
+                // otherwise leave the previous PAN's match verdict looking like it applies to
+                // this one, same gap the existingPanNumber-changed branch below already avoids).
+                name_match_status: nameMatch.status || VERIFICATION_STATUS.WAITING,
+                name_match_note: nameMatch.status ? nameMatch.note : null
             };
         } else if (existingPanNumber !== null && existingPanNumber !== pan) {
             // The PAN changed to a value that isn't on the dev-phase allowlist, so it was never
