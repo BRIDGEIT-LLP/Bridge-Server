@@ -126,7 +126,6 @@ const updateUserProfile = async (req, res, next) => {
 const searchUsers = async (req, res, next) => {
     try {
         const searchQuery = req.query.q;
-        const roleCode = req.role;
         const userId = req.userId;
 
         if (!searchQuery || typeof searchQuery !== 'string' || !searchQuery.trim()) {
@@ -136,7 +135,7 @@ const searchUsers = async (req, res, next) => {
             });
         }
 
-        const searchResponse = await userService.searchUsers(searchQuery.trim(), roleCode, userId, req.roleId);
+        const searchResponse = await userService.searchUsers(searchQuery.trim(), userId, req.roleId);
         if (!searchResponse.success) {
             return HttpResponse.error(res, {
                 message: searchResponse.message,

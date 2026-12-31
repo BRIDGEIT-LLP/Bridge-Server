@@ -2,6 +2,7 @@
 
 process.env.RAZORPAY_TEST_SECRET = 'test-checkout-secret';
 
+jest.mock('../../services/otp.service', () => ({ sendTemplatedEmail: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../models', () => ({ sequelize: { transaction: jest.fn() } }));
 jest.mock('../../repositories/subscriptionPlanRepository', () => ({}));
 jest.mock('../../repositories/subscriptionRepository', () => ({
@@ -21,7 +22,9 @@ jest.mock('../../repositories/razorpayWebhookEventRepository', () => ({
     markProcessed: jest.fn(() => Promise.resolve())
 }));
 jest.mock('../../repositories/companyRepository', () => ({}));
-jest.mock('../../repositories/userRepository', () => ({}));
+jest.mock('../../repositories/userRepository', () => ({
+    getUserById: jest.fn(() => Promise.resolve({ first_name: 'Asha', last_name: 'Rao', company_email: 'asha@example.com' }))
+}));
 jest.mock('../../repositories/subscriptoinRepository', () => ({}));
 jest.mock('../../configs/logger', () => ({ errorLogger: { error: jest.fn() } }));
 jest.mock('../../configs/razorpay', () => ({ razorpayClient: {}, razorpayWebhookSecret: 'test-webhook-secret' }));
@@ -30,6 +33,7 @@ jest.mock('../../services/notificationService', () => ({ notifyUser: jest.fn(() 
 const crypto = require('crypto');
 const subscriptionPaymentTransactionRepository = require('../../repositories/subscriptionPaymentTransactionRepository');
 const subscriptionService = require('../../services/subscriptionService');
+const { sendTemplatedEmail } = require('../../services/otp.service');
 
 describe('subscriptionService payment-failure paths carry the Razorpay payment id through', () => {
     beforeEach(() => {
@@ -69,6 +73,35 @@ describe('subscriptionService payment-failure paths carry the Razorpay payment i
             'txn-webhook-1',
             expect.objectContaining({ failureReason: 'Insufficient funds', gatewayPaymentId: 'pay_webhookDeclined' })
         );
+    });
+
+    test('a failed payment emails the user the amount, reference, reason and retry link', async () => {
+        process.env.FRONTEND_BASE_URL = 'https://bridge.test';
+        subscriptionPaymentTransactionRepository.findByGatewayOrderId.mockResolvedValue({
+            id: 'txn-mail-1',
+            status: 'pending',
+            user_id: 'user-1',
+            company_id: 'company-1',
+            amount: '1180.00',
+            currency: 'INR'
+        });
+        const rawBody = Buffer.from(JSON.stringify({
+            event: 'payment.failed',
+            created_at: 1735000001,
+            payload: { payment: { entity: { id: 'pay_mail', order_id: 'order_mail', error_description: 'Card declined' } } }
+        }), 'utf8');
+        const signature = crypto.createHmac('sha256', 'test-webhook-secret').update(rawBody).digest('hex');
+
+        await subscriptionService.handleRazorpayWebhook({ rawBody, signature });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(sendTemplatedEmail).toHaveBeenCalledWith('asha@example.com', 'SUBSCRIPTION_PAYMENT_FAILED', {
+            userName: 'Asha Rao',
+            amount: 'INR 1180.00',
+            transactionId: 'pay_mail',
+            failureReason: 'Card declined',
+            paymentUrl: 'https://bridge.test/dashboard/subscription'
+        });
     });
 
     test('a signature mismatch on verifyCheckoutPayment passes razorpayPaymentId through to markFailed', async () => {

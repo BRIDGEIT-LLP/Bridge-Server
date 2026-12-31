@@ -67,12 +67,11 @@ describe('userService.searchUsers connection status', () => {
             { user_id: 'target-1', connection_status: CONNECTION_STATUS.ACCEPTED }
         ]);
 
-        const result = await userService.searchUsers('ada', USER_ROLES_CODE.STARTUP, 'viewer-1', 3);
+        const result = await userService.searchUsers('ada', 'viewer-1', 3);
 
         expect(result.success).toBe(true);
         expect(userRepository.searchUsers).toHaveBeenCalledWith(
             'ada',
-            [USER_ROLES_CODE.INVESTOR, USER_ROLES_CODE.B2B],
             'viewer-1',
             'viewer-1',
             3

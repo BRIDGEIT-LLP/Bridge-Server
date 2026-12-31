@@ -1,6 +1,7 @@
 'use strict';
 
 // Mock the DB models/sequelize before requiring anything that touches them
+jest.mock('../../services/otp.service', () => ({ sendTemplatedEmail: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../models', () => ({
     sequelize: {
         query: jest.fn(),

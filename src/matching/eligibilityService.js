@@ -14,16 +14,6 @@ const pairExists = (pairs, sourceRole, targetRole) => {
  */
 const isEligible = (sourceRole, targetRole) => pairExists(ELIGIBLE_ROLE_PAIRS, sourceRole, targetRole);
 
-/**
- * Roles the source may search for and send a connection request to.
- * Same list for GET /users/search and POST /connections.
- */
-const getConnectableRoles = (sourceRole) => {
-    if (!sourceRole) return [];
-    const src = sourceRole.toUpperCase();
-    return CONNECTABLE_ROLE_PAIRS.filter((pair) => pair.source === src).map((pair) => pair.target);
-};
-
 /** True when POST /connections may create a row for this role pair. */
 const canConnect = (sourceRole, targetRole) => pairExists(CONNECTABLE_ROLE_PAIRS, sourceRole, targetRole);
 
@@ -39,6 +29,5 @@ const filterEligibleCandidates = (sourceRole, candidates) => {
 module.exports = {
     isEligible,
     canConnect,
-    getConnectableRoles,
     filterEligibleCandidates
 };
