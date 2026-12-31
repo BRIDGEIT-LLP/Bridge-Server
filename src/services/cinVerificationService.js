@@ -53,8 +53,12 @@ const verifyCinSurepass = async (cin) => {
         const body = response.data;
         if (!body?.success) {
             errorLogger.error(`SurePass rejected CIN ${maskId(cin)}: ${body?.message}`);
+            // data.verified stays true (dev-phase: never block the user here — see module
+            // comment), so the message must not read like a failure, same as GST's single
+            // non-alarming fallback message for every non-genuine outcome. realOutcome:
+            // 'rejected' below is the honest signal for the Verification queue.
             return ServiceResponse.success({
-                message: CIN_MESSAGES.VERIFY_FAILED,
+                message: CIN_MESSAGES.VERIFY_SUCCESS,
                 data: {
                     verified: true,
                     realOutcome: 'rejected',
@@ -89,8 +93,12 @@ const verifyCinSurepass = async (cin) => {
     } catch (error) {
         const httpStatus = error.response?.status;
         errorLogger.error(`SurePass CIN verification failed for ${maskId(cin)} (status ${httpStatus}): ${error.message}`);
+        // Same reasoning as the rejection branch above: verified stays true so the live
+        // check never blocks the user on a vendor outage, so the message must say so too —
+        // VERIFICATION_SERVICE_ERROR's wording ("Error encountered...") previously
+        // contradicted that, showing as "Verified" and an error side by side.
         return ServiceResponse.success({
-            message: CIN_MESSAGES.VERIFICATION_SERVICE_ERROR,
+            message: CIN_MESSAGES.VERIFY_SUCCESS,
             data: {
                 verified: true,
                 realOutcome: 'unknown',
