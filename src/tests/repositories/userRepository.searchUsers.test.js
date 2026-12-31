@@ -18,7 +18,7 @@ describe('userRepository.searchUsers', () => {
     });
 
     test('joins the viewer\'s blocking connection onto each result', async () => {
-        await userRepository.searchUsers('ada', ['STARTUP'], 'viewer-1', 'viewer-1', 3);
+        await userRepository.searchUsers('ada', 'viewer-1', 'viewer-1', 3);
 
         expect(sequelize.query).toHaveBeenCalledTimes(1);
         const [sql, options] = sequelize.query.mock.calls[0];
@@ -34,7 +34,6 @@ describe('userRepository.searchUsers', () => {
                 viewerRoleId: 3,
                 excludeUserId: 'viewer-1',
                 blockingStatuses: CONNECTION_BLOCKING_STATUSES,
-                searchableRoles: ['STARTUP'],
                 approvedStatus: KYC_STATUS.APPROVED,
                 kycDocTypes: KYC_DOC_TYPES,
                 b2bDocCount: KYC_REQUIRED_DOCS.B2B.length,
@@ -44,8 +43,15 @@ describe('userRepository.searchUsers', () => {
         }));
     });
 
+    test('does not filter results by role', async () => {
+        await userRepository.searchUsers('ada', 'viewer-1', 'viewer-1', 3);
+
+        const [sql] = sequelize.query.mock.calls[0];
+        expect(sql).not.toContain('crm.role_code IN');
+    });
+
     test('omits the connection join when the viewer role is missing', async () => {
-        await userRepository.searchUsers('ada', [], 'viewer-1');
+        await userRepository.searchUsers('ada', 'viewer-1');
 
         const [sql, options] = sequelize.query.mock.calls[0];
         expect(sql).toContain('NULL AS connection_status');
@@ -54,7 +60,7 @@ describe('userRepository.searchUsers', () => {
     });
 
     test('restricts results to completed profiles with approved company KYC and documents', async () => {
-        await userRepository.searchUsers('ada', ['STARTUP'], 'viewer-1');
+        await userRepository.searchUsers('ada', 'viewer-1');
 
         const [sql, options] = sequelize.query.mock.calls[0];
         expect(sql).toContain('cur.is_profile_completed IS TRUE');

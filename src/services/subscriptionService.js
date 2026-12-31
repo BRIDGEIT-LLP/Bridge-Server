@@ -12,13 +12,14 @@ const razorpayWebhookEventRepository = require('../repositories/razorpayWebhookE
 const companyRepository = require('../repositories/companyRepository');
 const userRepository = require('../repositories/userRepository');
 const notificationService = require('./notificationService');
+const { sendTemplatedEmail } = require('./otp.service');
 // Preserved to keep findActivePrememiumSubscription working for connectionController
 // and matchingService — the typo in the filename is intentional (matches existing file).
 const subscriptoinRepository = require('../repositories/subscriptoinRepository');
 const { errorLogger } = require('../configs/logger');
 const { razorpayClient, razorpayWebhookSecret } = require('../configs/razorpay');
 const ServiceResponse = require('../utils/ServiceResponse');
-const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, SUBSCRIPTION_CONFIG, KYC_STATUS, INVOICE_SELLER } = require('../utils/constant');
+const { SUBSCRIPTION_PLAN_MESSAGES, SUBSCRIPTION_MESSAGES, SUBSCRIPTION_PAYMENT_MESSAGES, SUBSCRIPTION_CONFIG, KYC_STATUS, INVOICE_SELLER, REDIRECT_ROUTES } = require('../utils/constant');
 
 /**
  * Constant-time signature comparison — a plain `!==` on two hex digests leaks
@@ -1258,9 +1259,28 @@ const activateTransactionFromWebhook = async ({ gatewayOrderId, gatewayPaymentId
 };
 
 /**
+ * "Payment unsuccessful" email. Never throws: a mail problem must not fail the
+ * webhook or stop the grace-period handling.
+ */
+const sendPaymentFailedEmail = async (paymentTransaction, failureReason, gatewayPaymentId) => {
+    try {
+        const user = await userRepository.getUserById(paymentTransaction.user_id);
+        await sendTemplatedEmail(user.company_email, 'SUBSCRIPTION_PAYMENT_FAILED', {
+            userName: [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User',
+            amount: `${paymentTransaction.currency} ${Number(paymentTransaction.amount).toFixed(2)}`,
+            transactionId: gatewayPaymentId || paymentTransaction.gateway_payment_id || 'Not available',
+            failureReason: failureReason || 'Not available',
+            paymentUrl: `${process.env.FRONTEND_BASE_URL}${REDIRECT_ROUTES.DASHBOARD.SUBSCRIPTION}`
+        });
+    } catch (error) {
+        errorLogger.error(error);
+    }
+};
+
+/**
  * Marks `paymentTransaction` failed (caller has already confirmed it's still
  * 'pending') and, if it actually won that write, sends the "Payment failed"
- * notification and — for a renewal against an already-active-or-grace
+ * notification and email, and — for a renewal against an already-active-or-grace
  * subscription — advances the failure/grace state machine (FRD §3.4):
  * increments failed_attempt_count, and on the 2nd consecutive failure,
  * soft-locks that subscription into 'grace' for 48h.
@@ -1285,6 +1305,9 @@ const applyPaymentFailureEscalation = async (paymentTransaction, failureReason, 
     // caller's own pending-check and this update. Nothing to notify or
     // escalate for a payment that didn't actually end up failed.
     if (!updatedCount) return;
+
+    // Not awaited, so a slow mail server doesn't delay the response.
+    sendPaymentFailedEmail(paymentTransaction, failureReason, gatewayPaymentId);
 
     await notificationService.notifyUser({
         userId: paymentTransaction.user_id,

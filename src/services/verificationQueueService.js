@@ -80,6 +80,7 @@ const getVerificationQueueDetail = async (companyId) => {
                 nameMatchNote: row.name_match_note,
                 maxRejections,
                 documents: documents.map((d) => ({
+                    kycId: d.id,
                     documentType: d.document_type,
                     status: d.status,
                     frontS3Key: d.front_s3_key,
